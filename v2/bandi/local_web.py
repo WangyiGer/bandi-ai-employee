@@ -1,15 +1,17 @@
 """本地 Web 控制台：替代飞书的单机入口。
 
 - 只监听 127.0.0.1，不暴露公网；
-- 任务提交/状态/结果都在本机页面；
+- 任务提交/状态/结果/审批都在本机页面；
+- SQLite 持久化任务历史；
 - 默认只读，勾选“允许写文件/跑测试”才开放 fs.write/shell.test/http.get；
-- 危险工具仍不在本机控制台开放，避免绕过审批。
+- 危险工具默认不开放；显式开启后仍需审批，审批通过后恢复 AgentLoop。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import threading
 import uuid
 from datetime import datetime
@@ -17,27 +19,129 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config
-from .local_agent import run_task
+from .local_agent import resume_task, run_task
+from .m1client import make_client
 
 WEB_ROOT = Path(__file__).with_name("web")
 MAX_TASK_CHARS = 4000
 
 
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+class TaskStore:
+    def __init__(self, path: str | Path):
+        self.path = path
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(path), check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute(
+            """CREATE TABLE IF NOT EXISTS tasks (
+                id TEXT PRIMARY KEY,
+                task TEXT NOT NULL,
+                write INTEGER NOT NULL DEFAULT 0,
+                dangerous INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                started_at TEXT,
+                finished_at TEXT,
+                run_id TEXT,
+                result_json TEXT,
+                error TEXT
+            )"""
+        )
+        self.conn.commit()
+
+    def create(self, record: dict) -> None:
+        self.conn.execute(
+            """INSERT INTO tasks
+               (id, task, write, dangerous, status, created_at, started_at, finished_at,
+                run_id, result_json, error)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (record["id"], record["task"], int(record["write"]), int(record["dangerous"]),
+             record["status"], record["created_at"], record.get("started_at"),
+             record.get("finished_at"), record.get("run_id"),
+             json.dumps(record.get("result"), ensure_ascii=False)
+             if record.get("result") is not None else None,
+             record.get("error")),
+        )
+        self.conn.commit()
+
+    def update(self, task_id: str, **fields) -> None:
+        allowed = {"status", "started_at", "finished_at", "run_id", "result_json", "error"}
+        pairs = []
+        values = []
+        for key, value in fields.items():
+            if key not in allowed:
+                raise ValueError(f"unknown task field: {key}")
+            pairs.append(f"{key} = ?")
+            values.append(value)
+        if not pairs:
+            return
+        values.append(task_id)
+        self.conn.execute(f"UPDATE tasks SET {', '.join(pairs)} WHERE id = ?", values)
+        self.conn.commit()
+
+    def get(self, task_id: str) -> dict:
+        row = self.conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise KeyError(task_id)
+        record = dict(row)
+        record["write"] = bool(record["write"])
+        record["dangerous"] = bool(record["dangerous"])
+        record["result"] = (json.loads(record.pop("result_json"))
+                            if record.get("result_json") else None)
+        return record
+
+    def list(self) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT id, task, write, dangerous, status, created_at, finished_at, run_id
+               FROM tasks ORDER BY created_at DESC, id DESC"""
+        ).fetchall()
+        return [{
+            "id": row["id"], "task": row["task"], "write": bool(row["write"]),
+            "dangerous": bool(row["dangerous"]), "status": row["status"],
+            "created_at": row["created_at"], "finished_at": row["finished_at"],
+            "run_id": row["run_id"],
+        } for row in rows]
+
+    def mark_stale(self) -> None:
+        """服务重启时只处理明确中断的 queued/running；等待审批的保留。"""
+        self.conn.execute(
+            """UPDATE tasks SET status = 'error', error = 'service_restarted',
+               finished_at = ? WHERE status IN ('queued', 'running')""",
+            (_now(),),
+        )
+        self.conn.commit()
+
+    def close(self) -> None:
+        self.conn.close()
+
+
 class LocalTaskService:
-    def __init__(self, *, runner=run_task, model: str = "qwen3:4b",
+    def __init__(self, *, runner=run_task, resumer=resume_task,
+                 model: str = "qwen3:4b",
                  base_url: str = "http://127.0.0.1:11434/v1",
                  m1_mode: str = config.M1_MODE, max_turns: int = 6,
-                 max_workers: int = 2):
+                 max_workers: int = 2, db_path: str | Path | None = None,
+                 client=None):
         self.runner = runner
+        self.resumer = resumer
         self.model = model
         self.base_url = base_url
         self.m1_mode = m1_mode
         self.max_turns = max_turns
         self._slots = threading.Semaphore(max_workers)
         self._lock = threading.RLock()
-        self._tasks: dict[str, dict] = {}
+        path = db_path if db_path is not None else config.VAR / "local_web" / "tasks.db"
+        self.store = TaskStore(path)
+        self.client = client or make_client(m1_mode)
+        self.store.mark_stale()
 
-    def submit(self, task: str, *, write: bool = False) -> dict:
+    def submit(self, task: str, *, write: bool = False, dangerous: bool = False) -> dict:
         text = str(task or "").strip()
         if not text:
             raise ValueError("task is required")
@@ -45,18 +149,13 @@ class LocalTaskService:
             raise ValueError(f"task exceeds {MAX_TASK_CHARS} chars")
         task_id = f"task-{uuid.uuid4().hex[:12]}"
         record = {
-            "id": task_id,
-            "task": text,
-            "write": bool(write),
-            "status": "queued",
-            "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "started_at": None,
-            "finished_at": None,
-            "result": None,
-            "error": None,
+            "id": task_id, "task": text, "write": bool(write),
+            "dangerous": bool(dangerous), "status": "queued",
+            "created_at": _now(), "started_at": None, "finished_at": None,
+            "run_id": None, "result": None, "error": None,
         }
         with self._lock:
-            self._tasks[task_id] = record
+            self.store.create(record)
         threading.Thread(target=self._work, args=(task_id,),
                          name=f"local-task-{task_id}", daemon=True).start()
         return self.get(task_id)
@@ -64,52 +163,93 @@ class LocalTaskService:
     def _work(self, task_id: str) -> None:
         with self._slots:
             with self._lock:
-                record = self._tasks[task_id]
-                record["status"] = "running"
-                record["started_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+                record = self.store.get(task_id)
+                self.store.update(task_id, status="running", started_at=_now())
             try:
                 result = self.runner(
-                    task=record["task"],
-                    model=self.model,
-                    base_url=self.base_url,
-                    m1_mode=self.m1_mode,
-                    write=record["write"],
-                    max_turns=self.max_turns,
+                    task=record["task"], model=self.model, base_url=self.base_url,
+                    m1_mode=self.m1_mode, write=record["write"],
+                    dangerous=record["dangerous"], max_turns=self.max_turns,
+                    client=self.client,
                 )
-                status = str(result.get("status") or "failed")
-                with self._lock:
-                    record["result"] = result
-                    record["status"] = status
-                    record["error"] = None
+                self._save_result(task_id, result)
             except Exception as exc:  # noqa: BLE001 - 单任务失败不能拖垮服务
                 with self._lock:
-                    record["status"] = "error"
-                    record["error"] = f"{type(exc).__name__}: {exc}"
-            finally:
+                    self.store.update(task_id, status="error",
+                                      error=f"{type(exc).__name__}: {exc}",
+                                      finished_at=_now())
+
+    def _resume(self, task_id: str) -> None:
+        with self._slots:
+            record = self.get(task_id)
+            result = record.get("result") or {}
+            pending = result.get("pending") or {}
+            try:
+                output = self.resumer(
+                    task=record["task"], run_id=record.get("run_id") or result.get("run_id"),
+                    pending=pending, model=self.model, base_url=self.base_url,
+                    m1_mode=self.m1_mode, write=record["write"],
+                    dangerous=record["dangerous"], max_turns=self.max_turns,
+                    client=self.client,
+                )
+                self._save_result(task_id, output)
+            except Exception as exc:  # noqa: BLE001
                 with self._lock:
-                    record["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+                    self.store.update(task_id, status="error",
+                                      error=f"{type(exc).__name__}: {exc}",
+                                      finished_at=_now())
+
+    def _save_result(self, task_id: str, result: dict) -> None:
+        status = str(result.get("status") or "failed")
+        with self._lock:
+            self.store.update(
+                task_id, status=status,
+                run_id=result.get("run_id"),
+                result_json=json.dumps(result, ensure_ascii=False),
+                error=None,
+                finished_at=None if status in ("queued", "running", "waiting_approval") else _now(),
+            )
+
+    def approve(self, task_id: str, decision: str, *, operator: str = "local-ui") -> dict:
+        if decision not in ("approved", "rejected"):
+            raise ValueError("decision must be approved or rejected")
+        with self._lock:
+            record = self.store.get(task_id)
+            if record["status"] != "waiting_approval":
+                raise ValueError("task is not waiting for approval")
+            result = record.get("result") or {}
+            pending = result.get("pending") or {}
+            run_id = record.get("run_id") or result.get("run_id")
+            approval_id = pending.get("approval_id")
+            if not run_id or not approval_id:
+                raise ValueError("task is missing run_id/approval_id")
+            key = f"local-approval-{task_id}-{uuid.uuid4().hex[:8]}"
+            self.client.resolve_approval(run_id, approval_id, decision, operator, key)
+            if decision == "rejected":
+                result["status"] = "cancelled"
+                self.store.update(task_id, status="cancelled",
+                                  result_json=json.dumps(result, ensure_ascii=False),
+                                  finished_at=_now())
+                return self.get(task_id)
+            self.store.update(task_id, status="running")
+        threading.Thread(target=self._resume, args=(task_id,),
+                         name=f"local-resume-{task_id}", daemon=True).start()
+        return self.get(task_id)
 
     def list(self) -> list[dict]:
         with self._lock:
-            items = sorted(self._tasks.values(), key=lambda item: item["created_at"], reverse=True)
-            return [{
-                "id": item["id"],
-                "task": item["task"],
-                "write": item["write"],
-                "status": item["status"],
-                "created_at": item["created_at"],
-                "finished_at": item["finished_at"],
-            } for item in items]
+            return self.store.list()
 
     def get(self, task_id: str) -> dict:
         with self._lock:
-            if task_id not in self._tasks:
-                raise KeyError(task_id)
-            return json.loads(json.dumps(self._tasks[task_id], ensure_ascii=False))
+            return self.store.get(task_id)
 
     def health(self) -> dict:
         return {"status": "ok", "mode": "local", "model": self.model,
                 "m1_mode": self.m1_mode, "service": "bandi-local-web"}
+
+    def close(self) -> None:
+        self.store.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -152,24 +292,32 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not_found"})
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path.split("?", 1)[0] != "/api/tasks":
-            return self._json(404, {"error": "not_found"})
+        path = self.path.split("?", 1)[0]
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > 64 * 1024:
+            if length <= 0 or length > 256 * 1024:
                 raise ValueError("invalid body size")
             body = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError("body must be an object")
-            task = body.get("task")
-            write = bool(body.get("write", False))
-            record = self.service.submit(str(task or ""), write=write)
-            return self._json(202, record)
+            if path == "/api/tasks":
+                record = self.service.submit(
+                    str(body.get("task") or ""),
+                    write=bool(body.get("write", False)),
+                    dangerous=bool(body.get("dangerous", False)),
+                )
+                return self._json(202, record)
+            if path.startswith("/api/tasks/") and path.endswith("/approve"):
+                task_id = path.split("/")[3]
+                return self._json(200, self.service.approve(
+                    task_id, str(body.get("decision") or "")))
+            return self._json(404, {"error": "not_found"})
+        except KeyError:
+            return self._json(404, {"error": "task_not_found"})
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             return self._json(400, {"error": str(exc)})
 
     def log_message(self, fmt: str, *args) -> None:
-        # 只保留启动/错误，避免每个轮询请求刷屏
         if args and str(args[1]) >= "400":
             super().log_message(fmt, *args)
 
@@ -199,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     finally:
         server.server_close()
+        service.close()
     return 0
 
 

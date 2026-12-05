@@ -13,54 +13,30 @@ import uuid
 
 from . import config
 from .m1client import HttpM1Client, StubM1Client
-from .worker.loop import AgentConfig
+from .worker.loop import AgentConfig, AgentLoop
 from .worker.providers.ollama import OllamaProvider
-from .worker.runner import run_agent_task
+from .worker.runner import M1ToolGate, run_agent_task
 from .worker.tools.executor import ToolExecutor
 
 READ_TOOLS = {"fs.read", "fs.list", "git.status"}
 WRITE_TOOLS = READ_TOOLS | {"fs.write", "shell.test", "http.get"}
+DANGEROUS_TOOLS = {"fs.delete", "shell.exec", "mail.send", "db.drop"}
 
 
 def _client(mode: str):
     return HttpM1Client() if mode == "http" else StubM1Client()
 
 
-def run_task(*, task: str, model: str = "qwen3:4b",
-             base_url: str = "http://127.0.0.1:11434/v1",
-             m1_mode: str = config.M1_MODE, write: bool = False,
-             max_turns: int = 6, budget: int = config.DEFAULT_BUDGET_MICRO_USD) -> dict:
-    config.ensure_dirs()
-    client = _client(m1_mode)
-    suffix = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}"
-    run = client.create_run(
-        idempotency_key=f"local-{suffix}",
-        dispatch_id=f"local-{suffix}",
-        assignee="local-agent",
-        capability_tier=1 if write else 0,
-        budget_micro_usd=budget,
-    )
-    run_id = str(run["run_id"])
-    client.start_run(run_id, f"start-{run_id}", reserve_micro_usd=budget)
-
-    allowed = WRITE_TOOLS if write else READ_TOOLS
-    executor = ToolExecutor(
+def _executor() -> ToolExecutor:
+    return ToolExecutor(
         config.ROOT,
         deny=[".git", "var", ".env", "tools/apache-maven-3.9.9"],
         command_allow={"python", "python.exe", "python3", "pytest", "mvn", "mvn.cmd", "git"},
         timeout=120,
     )
-    provider = OllamaProvider(model=model, base_url=base_url)
-    result = run_agent_task(
-        provider=provider,
-        executor=executor,
-        client=client,
-        run_id=run_id,
-        task_text=task,
-        boundary={"allow": ["."], "deny": [".git", "var", ".env"]},
-        config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
-    )
 
+
+def _output(client, run_id: str, result) -> dict:
     if result.reason_kind == "approval_required":
         return {
             "run_id": run_id,
@@ -70,7 +46,6 @@ def run_task(*, task: str, model: str = "qwen3:4b",
             "result": result.to_dict(),
             "exit_code": 2,
         }
-
     finish = client.finish_run(run_id, f"finish-{run_id}", result.outcome, 0, result.attempts)
     return {
         "run_id": run_id,
@@ -83,6 +58,57 @@ def run_task(*, task: str, model: str = "qwen3:4b",
     }
 
 
+def run_task(*, task: str, model: str = "qwen3:4b",
+             base_url: str = "http://127.0.0.1:11434/v1",
+             m1_mode: str = config.M1_MODE, write: bool = False,
+             max_turns: int = 6, budget: int = config.DEFAULT_BUDGET_MICRO_USD,
+             client=None, dangerous: bool = False) -> dict:
+    config.ensure_dirs()
+    client = client or _client(m1_mode)
+    suffix = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}"
+    run = client.create_run(
+        idempotency_key=f"local-{suffix}",
+        dispatch_id=f"local-{suffix}",
+        assignee="local-agent",
+        capability_tier=1 if write else 0,
+        budget_micro_usd=budget,
+    )
+    run_id = str(run["run_id"])
+    client.start_run(run_id, f"start-{run_id}", reserve_micro_usd=budget)
+
+    allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
+    provider = OllamaProvider(model=model, base_url=base_url)
+    result = run_agent_task(
+        provider=provider,
+        executor=_executor(),
+        client=client,
+        run_id=run_id,
+        task_text=task,
+        boundary={"allow": ["."], "deny": [".git", "var", ".env"]},
+        config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
+    )
+    return _output(client, run_id, result)
+
+
+def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b",
+                base_url: str = "http://127.0.0.1:11434/v1",
+                m1_mode: str = config.M1_MODE, write: bool = False,
+                max_turns: int = 6, dangerous: bool = False, client=None) -> dict:
+    """审批通过后从 pending 继续；M1 必须已经 resolve_approval(approved)。"""
+    client = client or _client(m1_mode)
+    allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
+    gate = M1ToolGate(client, run_id, approval_id=pending.get("approval_id"))
+    loop = AgentLoop(
+        OllamaProvider(model=model, base_url=base_url),
+        executor=_executor(),
+        config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
+        tool_gate=gate,
+        tool_ack=gate.ack,
+    )
+    result = loop.resume(pending, approval_id=pending.get("approval_id"))
+    return _output(client, run_id, result)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bandi-local-agent")
     parser.add_argument("--task", required=True)
@@ -90,18 +116,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:11434/v1")
     parser.add_argument("--m1-mode", choices=["stub", "http"], default=config.M1_MODE)
     parser.add_argument("--write", action="store_true", help="允许 fs.write/shell.test/http.get")
+    parser.add_argument("--dangerous", action="store_true", help="允许危险工具，但会要求 M1 审批")
     parser.add_argument("--max-turns", type=int, default=6)
     parser.add_argument("--budget", type=int, default=config.DEFAULT_BUDGET_MICRO_USD)
     args = parser.parse_args(argv)
 
     output = run_task(
-        task=args.task,
-        model=args.model,
-        base_url=args.base_url,
-        m1_mode=args.m1_mode,
-        write=args.write,
-        max_turns=args.max_turns,
-        budget=args.budget,
+        task=args.task, model=args.model, base_url=args.base_url,
+        m1_mode=args.m1_mode, write=args.write, max_turns=args.max_turns,
+        budget=args.budget, dangerous=args.dangerous,
     )
     print(json.dumps(output, ensure_ascii=False, indent=2))
     return int(output.get("exit_code", 1))

@@ -115,3 +115,26 @@ def test_m1_budget_error_stops_loop():
     result = loop.run("写文件")
     assert result.reason_kind == "budget_exceeded"
     assert result.outcome == "failed"
+
+
+def test_resume_after_approval_completes():
+    provider = FakeProvider([
+        response("删", [ToolCall("c1", "fs.delete", {"path": "a"})]),
+        response("完成"),
+    ])
+    executor = FakeExecutor()
+    calls = {"n": 0}
+
+    def gate(tool, args):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {"decision": "approval_required", "approval_id": "apv-1"}
+        return {"decision": "allowed", "approval_id": "apv-1", "attempt_no": 9}
+
+    loop = AgentLoop(provider, executor=executor, tool_gate=gate)
+    pending = loop.run("删文件")
+    assert pending.reason_kind == "approval_required"
+    resumed = loop.resume(pending.pending, approval_id="apv-1")
+    assert resumed.reason_kind == "completed"
+    assert resumed.outcome == "succeeded"
+    assert executor.calls[0][2] == "apv-1"

@@ -10,7 +10,27 @@ from bandi.local_web import LocalTaskService, make_server
 
 def fake_runner(**kwargs):
     return {"status": "succeeded", "content": f"done: {kwargs['task']}",
-            "attempts": [], "usage": {}}
+            "attempts": [], "usage": {}, "run_id": "run-fake"}
+
+
+def fake_waiting(**kwargs):
+    return {"status": "waiting_approval", "run_id": "run-wait",
+            "result": {"pending": {"approval_id": "apv-1", "tool": "fs.delete"}},
+            "pending": {"approval_id": "apv-1", "tool": "fs.delete"}}
+
+
+def fake_resume(**kwargs):
+    return {"status": "succeeded", "content": "approved done", "attempts": [],
+            "usage": {}, "run_id": "run-wait"}
+
+
+class FakeClient:
+    def __init__(self):
+        self.calls = []
+
+    def resolve_approval(self, run_id, approval_id, decision, operator, key):
+        self.calls.append((run_id, approval_id, decision, operator))
+        return {"run_status": "running"}
 
 
 def wait_done(service, task_id, timeout=3.0):
@@ -23,28 +43,32 @@ def wait_done(service, task_id, timeout=3.0):
     raise AssertionError("task did not finish")
 
 
-def test_service_submit_and_get():
-    service = LocalTaskService(runner=fake_runner)
-    record = service.submit("读 README", write=False)
-    assert record["status"] in ("queued", "running", "succeeded")
-    done = wait_done(service, record["id"])
-    assert done["status"] == "succeeded"
-    assert done["result"]["content"] == "done: 读 README"
-    assert service.list()[0]["id"] == record["id"]
+def test_service_submit_and_get(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
+    try:
+        record = service.submit("读 README", write=False)
+        done = wait_done(service, record["id"])
+        assert done["status"] == "succeeded"
+        assert done["result"]["content"] == "done: 读 README"
+        assert service.list()[0]["id"] == record["id"]
+    finally:
+        service.close()
 
 
-def test_service_rejects_empty_task():
-    service = LocalTaskService(runner=fake_runner)
+def test_service_rejects_empty_task(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
     try:
         service.submit("  ")
     except ValueError as exc:
         assert "required" in str(exc)
     else:
         raise AssertionError("empty task was accepted")
+    finally:
+        service.close()
 
 
-def test_http_health_and_submit():
-    service = LocalTaskService(runner=fake_runner)
+def test_http_health_and_submit(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
     server = make_server(0, service)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -66,3 +90,53 @@ def test_http_health_and_submit():
     finally:
         server.shutdown()
         server.server_close()
+        service.close()
+
+
+def test_approval_resumes_task(tmp_path):
+    client = FakeClient()
+    service = LocalTaskService(runner=fake_waiting, resumer=fake_resume,
+                               db_path=tmp_path / "tasks.db", client=client)
+    try:
+        record = service.submit("删旧日志", write=True, dangerous=True)
+        waiting = wait_done(service, record["id"])
+        assert waiting["status"] == "waiting_approval"
+        approved = service.approve(record["id"], "approved")
+        assert approved["status"] in ("running", "succeeded")
+        done = wait_done(service, record["id"])
+        assert done["status"] == "succeeded"
+        assert done["result"]["content"] == "approved done"
+        assert client.calls[0][2] == "approved"
+    finally:
+        service.close()
+
+
+def test_rejecting_approval_cancels_task(tmp_path):
+    client = FakeClient()
+    service = LocalTaskService(runner=fake_waiting, resumer=fake_resume,
+                               db_path=tmp_path / "tasks.db", client=client)
+    try:
+        record = service.submit("删旧日志", write=True, dangerous=True)
+        wait_done(service, record["id"])
+        rejected = service.approve(record["id"], "rejected")
+        assert rejected["status"] == "cancelled"
+        assert rejected["result"]["status"] == "cancelled"
+    finally:
+        service.close()
+
+
+def test_task_history_survives_restart(tmp_path):
+    path = tmp_path / "tasks.db"
+    first = LocalTaskService(runner=fake_runner, db_path=path)
+    record = first.submit("持久化测试")
+    wait_done(first, record["id"])
+    first.close()
+
+    second = LocalTaskService(runner=fake_runner, db_path=path)
+    try:
+        restored = second.get(record["id"])
+        assert restored["status"] == "succeeded"
+        assert restored["result"]["content"] == "done: 持久化测试"
+        assert second.list()[0]["id"] == record["id"]
+    finally:
+        second.close()

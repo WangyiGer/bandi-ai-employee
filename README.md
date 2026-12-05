@@ -25,7 +25,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   183 条 pytest
+│  ├─ tests/                   187 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -51,7 +51,7 @@ E:\Ai员工
 # Java：77 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：183 条 pytest
+# Python：187 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -138,8 +138,9 @@ python -m bandi.local_web --port 18888
 
 - 输入自然语言任务并提交；
 - 看任务状态、工具调用、模型用量和最终结果；
+- 任务历史写入 `var/local_web/tasks.db`，服务重启后仍能查看；
 - 默认只读，勾选“允许写文件 / 跑测试”后才开放 `fs.write/shell.test/http.get`；
-- 危险工具（删除、shell.exec、mail、db）不在本机控制台开放。
+- 危险工具默认关闭；勾选“危险工具（需审批）”后，详情页会出现“通过/拒绝”，通过后从 `AgentLoop` 挂起点继续执行。
 
 安全边界：只监听 `127.0.0.1`，没有公网入口、没有登录体系，适合单机开发/验收；多人使用应换成正式 Web 控制台或接回飞书。
 
@@ -199,7 +200,7 @@ python -m bandi.local_web --port 18888
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 77 tests, 0 failures, 0 errors |
-| Python pytest | 183 passed（当前工作区，含本机 Web/Ollama 与 M1/M2/M3/M4 离线测试） |
+| Python pytest | 187 passed（当前工作区，含本机 Web/Ollama 与审批恢复测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |

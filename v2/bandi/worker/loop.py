@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -86,18 +87,45 @@ class AgentLoop:
         return AgentRunResult(reason, outcome, known, events, attempts, usage,
                               content, error, pending)
 
+    def _pending_state(self, *, tool: str, args: dict[str, Any], call_id: str,
+                       approval_id: str | None, turn: int,
+                       messages: list[dict[str, Any]], events: list[dict[str, Any]],
+                       attempts: list[dict[str, Any]], usage: Usage) -> dict[str, Any]:
+        return {
+            "tool": tool,
+            "args": args,
+            "call_id": call_id,
+            "approval_id": approval_id,
+            "turn": turn,
+            "messages": messages,
+            "events": events,
+            "attempts": attempts,
+            "usage": {"prompt_tokens": usage.prompt_tokens,
+                      "completion_tokens": usage.completion_tokens,
+                      "cost_micro_usd": usage.cost_micro_usd},
+            "allowed_tools": (sorted(self.config.allowed_tools)
+                              if self.config.allowed_tools is not None else None),
+        }
+
     def run(self, task_text: str, *, boundary: dict[str, Any] | None = None) -> AgentRunResult:
-        events: list[dict[str, Any]] = []
-        attempts: list[dict[str, Any]] = []
-        usage = Usage()
         system_prompt = self.config.system_prompt or default_system_prompt(boundary)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": task_text},
         ]
-        schemas = tool_schemas(self.config.allowed_tools)
+        return self._loop(
+            messages,
+            start_turn=1,
+            events=[],
+            attempts=[],
+            usage=Usage(),
+            schemas=tool_schemas(self.config.allowed_tools),
+        )
 
-        for turn in range(1, self.config.max_turns + 1):
+    def _loop(self, messages: list[dict[str, Any]], *, start_turn: int,
+              events: list[dict[str, Any]], attempts: list[dict[str, Any]],
+              usage: Usage, schemas: list[dict[str, Any]]) -> AgentRunResult:
+        for turn in range(start_turn, self.config.max_turns + 1):
             try:
                 response: ProviderResponse = self.provider.chat(messages, tools=schemas)
             except ProviderError as exc:
@@ -132,62 +160,10 @@ class AgentLoop:
 
             for call in response.tool_calls:
                 events.append({"type": "tool_call", "tool": call.name, "args": call.arguments})
-                if self.config.allowed_tools is not None and call.name not in self.config.allowed_tools:
-                    result = {"ok": False, "error": f"tool not allowed: {call.name}"}
-                else:
-                    try:
-                        gate = self.tool_gate(call.name, call.arguments) if self.tool_gate else {"decision": "allowed"}
-                    except Exception as exc:  # noqa: BLE001 - M1 拒绝/不可达要变成结构化结果
-                        code = str(getattr(exc, "code", "") or "")
-                        reason = "budget_exceeded" if code == "budget_exceeded" else "m1_error"
-                        events.append({"type": "error", "message": f"{reason}: {type(exc).__name__}"})
-                        return self._result(reason, events=events, attempts=attempts,
-                                            usage=usage, error=str(exc))
-                    decision = str((gate or {}).get("decision") or "allowed")
-                    if decision == "approval_required":
-                        pending = {"tool": call.name, "args": call.arguments,
-                                   "approval_id": gate.get("approval_id")}
-                        events.append({"type": "approval_required", **pending})
-                        return self._result("approval_required", events=events, attempts=attempts,
-                                            usage=usage, pending=pending)
-                    if decision != "allowed":
-                        events.append({"type": "error", "message": f"tool denied: {call.name}"})
-                        return self._result("denied", events=events, attempts=attempts,
-                                            usage=usage, error=f"tool denied: {call.name}")
-                    if call.name in DANGEROUS and not gate.get("approval_id"):
-                        # 没有 M1 审批凭证时，危险工具一律不动手。
-                        events.append({"type": "error", "message": f"dangerous tool without approval: {call.name}"})
-                        return self._result("denied", events=events, attempts=attempts,
-                                            usage=usage, error="dangerous tool without approval")
-                    if self.executor is None:
-                        result = {"ok": False, "error": "no tool executor configured"}
-                    else:
-                        try:
-                            result = self.executor.execute(
-                                call.name, call.arguments,
-                                approval_id=(gate or {}).get("approval_id"),
-                            ).to_dict()
-                        except Exception as exc:  # noqa: BLE001 - 工具异常不拖垮整个 worker
-                            events.append({"type": "error",
-                                           "message": f"tool execution failed: {type(exc).__name__}"})
-                            return self._result("failed", events=events, attempts=attempts,
-                                                usage=usage, error=str(exc))
-                        attempt_no = int((gate or {}).get("attempt_no") or len(attempts) + 1)
-                        receipt = {"ok": bool(result.get("ok")), "tool": call.name}
-                        attempts.append({
-                            "attempt_no": attempt_no,
-                            "tool": call.name,
-                            "receipt": receipt,
-                        })
-                        if self.tool_ack is not None and (gate or {}).get("attempt_no"):
-                            try:
-                                self.tool_ack(call.name, attempt_no, receipt)
-                            except Exception as exc:  # noqa: BLE001
-                                events.append({"type": "error",
-                                               "message": f"tool ack failed: {type(exc).__name__}"})
-                                return self._result("failed", events=events, attempts=attempts,
-                                                    usage=usage, error=f"tool ack failed: {exc}")
-                events.append({"type": "tool_result", "tool": call.name, **result})
+                result = self._run_tool(call, turn=turn, messages=messages,
+                                        events=events, attempts=attempts, usage=usage)
+                if isinstance(result, AgentRunResult):
+                    return result
                 messages.append({
                     "role": "tool",
                     "tool_call_id": call.call_id,
@@ -197,3 +173,96 @@ class AgentLoop:
         events.append({"type": "turn_end", "reason": {"kind": "max_turns"}})
         return self._result("max_turns", events=events, attempts=attempts,
                             usage=usage, error="max turns reached")
+
+    def _run_tool(self, call, *, turn: int, messages: list[dict[str, Any]],
+                  events: list[dict[str, Any]], attempts: list[dict[str, Any]],
+                  usage: Usage, approval_id: str | None = None):
+        """执行一个工具；成功返回 tool result dict，需要挂起/终止时返回 AgentRunResult。"""
+        if self.config.allowed_tools is not None and call.name not in self.config.allowed_tools:
+            result = {"ok": False, "error": f"tool not allowed: {call.name}"}
+            events.append({"type": "tool_result", "tool": call.name, **result})
+            return result
+
+        try:
+            gate = self.tool_gate(call.name, call.arguments) if self.tool_gate else {"decision": "allowed"}
+        except Exception as exc:  # noqa: BLE001 - M1 拒绝/不可达要变成结构化结果
+            code = str(getattr(exc, "code", "") or "")
+            reason = "budget_exceeded" if code == "budget_exceeded" else "m1_error"
+            events.append({"type": "error", "message": f"{reason}: {type(exc).__name__}"})
+            return self._result(reason, events=events, attempts=attempts,
+                                usage=usage, error=str(exc))
+
+        decision = str((gate or {}).get("decision") or "allowed")
+        if decision == "approval_required":
+            pending = self._pending_state(
+                tool=call.name, args=call.arguments, call_id=call.call_id,
+                approval_id=gate.get("approval_id"), turn=turn, messages=messages,
+                events=events, attempts=attempts, usage=usage,
+            )
+            events.append({"type": "approval_required", "tool": call.name,
+                           "args": call.arguments, "approval_id": gate.get("approval_id")})
+            return self._result("approval_required", events=events, attempts=attempts,
+                                usage=usage, pending=pending)
+        if decision != "allowed":
+            events.append({"type": "error", "message": f"tool denied: {call.name}"})
+            return self._result("denied", events=events, attempts=attempts,
+                                usage=usage, error=f"tool denied: {call.name}")
+        approved = (gate or {}).get("approval_id") or approval_id
+        if call.name in DANGEROUS and not approved:
+            events.append({"type": "error", "message": f"dangerous tool without approval: {call.name}"})
+            return self._result("denied", events=events, attempts=attempts,
+                                usage=usage, error="dangerous tool without approval")
+        if self.executor is None:
+            result = {"ok": False, "error": "no tool executor configured"}
+        else:
+            try:
+                result = self.executor.execute(call.name, call.arguments,
+                                               approval_id=approved).to_dict()
+            except Exception as exc:  # noqa: BLE001 - 工具异常不拖垮整个 worker
+                events.append({"type": "error",
+                               "message": f"tool execution failed: {type(exc).__name__}"})
+                return self._result("failed", events=events, attempts=attempts,
+                                    usage=usage, error=str(exc))
+            attempt_no = int((gate or {}).get("attempt_no") or len(attempts) + 1)
+            receipt = {"ok": bool(result.get("ok")), "tool": call.name}
+            attempts.append({"attempt_no": attempt_no, "tool": call.name, "receipt": receipt})
+            if self.tool_ack is not None and (gate or {}).get("attempt_no"):
+                try:
+                    self.tool_ack(call.name, attempt_no, receipt)
+                except Exception as exc:  # noqa: BLE001
+                    events.append({"type": "error",
+                                   "message": f"tool ack failed: {type(exc).__name__}"})
+                    return self._result("failed", events=events, attempts=attempts,
+                                        usage=usage, error=f"tool ack failed: {exc}")
+        events.append({"type": "tool_result", "tool": call.name, **result})
+        return result
+
+    def resume(self, state: dict[str, Any], *, approval_id: str | None = None) -> AgentRunResult:
+        """审批通过后从挂起点继续；state 来自 AgentRunResult.pending。"""
+        if not isinstance(state, dict) or not state.get("tool"):
+            raise ValueError("invalid pending state")
+        messages = list(state.get("messages") or [])
+        events = list(state.get("events") or [])
+        attempts = list(state.get("attempts") or [])
+        usage = Usage(**dict(state.get("usage") or {}))
+        turn = int(state.get("turn") or 1)
+        allowed = state.get("allowed_tools")
+        if allowed is not None:
+            self.config.allowed_tools = set(allowed)
+        call = type("PendingCall", (), {
+            "call_id": state.get("call_id") or f"resume-{uuid.uuid4().hex[:8]}",
+            "name": state["tool"],
+            "arguments": state.get("args") or {},
+        })()
+        result = self._run_tool(call, turn=turn, messages=messages, events=events,
+                                attempts=attempts, usage=usage, approval_id=approval_id)
+        if isinstance(result, AgentRunResult):
+            return result
+        messages.append({
+            "role": "tool",
+            "tool_call_id": call.call_id,
+            "content": json.dumps(result, ensure_ascii=False)[: self.config.max_output_chars],
+        })
+        return self._loop(messages, start_turn=turn + 1, events=events,
+                          attempts=attempts, usage=usage,
+                          schemas=tool_schemas(self.config.allowed_tools))

@@ -87,7 +87,7 @@
       outline: none;
     }
     textarea:focus { border-color: rgba(212,175,55,.65); box-shadow: 0 0 0 3px rgba(212,175,55,.10); }
-    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
     label.check { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; cursor: pointer; }
     input[type="checkbox"] { accent-color: var(--gold); }
     button {
@@ -140,6 +140,12 @@
     .attempt { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 4px 0; }
     .attempt b { color: var(--text); font-weight: 600; }
     .error { color: var(--red); font-size: 12px; white-space: pre-wrap; }
+    .approval-box { display: flex; align-items: center; justify-content: space-between; gap: 14px; border: 1px solid rgba(212,175,55,.35); background: rgba(212,175,55,.06); border-radius: 10px; padding: 12px; }
+    .approval-text { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+    .approval-text b { color: var(--gold-2); font-size: 13px; }
+    .approval-actions { display: flex; gap: 8px; flex-shrink: 0; }
+    .approval-actions button { padding: 8px 12px; box-shadow: none; }
+    .approval-actions button.reject { background: transparent; color: var(--red); border: 1px solid rgba(255,123,123,.4); }
     .footer { max-width: 1180px; margin: 0 auto; padding: 0 22px 26px; color: #69738c; font-size: 11px; }
     @media (max-width: 860px) {
       main { grid-template-columns: 1fr; }
@@ -167,6 +173,7 @@
         <textarea id="task" maxlength="4000" placeholder="例如：读取 README.md，用三句话总结这个项目；只读，不要修改文件。"></textarea>
         <div class="row">
           <label class="check"><input type="checkbox" id="write"><span>允许写文件 / 跑测试</span></label>
+          <label class="check"><input type="checkbox" id="dangerous"><span>危险工具（需审批）</span></label>
           <button id="submit" type="submit"><span>提交任务</span></button>
         </div>
       </form>
@@ -250,6 +257,11 @@
       parts.push(`<div class="detail-head"><div><h2>执行详情</h2><p class="hint">${esc(task.id)} · ${esc(task.created_at)}</p></div>${badge(task.status)}</div>`);
       parts.push(`<div class="section-label">任务</div><pre>${esc(task.task)}</pre>`);
       if (task.error) parts.push(`<div class="section-label">错误</div><div class="error">${esc(task.error)}</div>`);
+      if (task.status === "waiting_approval") {
+        const pending = result.pending || {};
+        parts.push(`<div class="section-label">审批</div>`);
+        parts.push(`<div class="approval-box"><div class="approval-text"><b>${esc(pending.tool || "危险工具")}</b><span>等待审批后才会执行；拒绝则不会产生副作用。</span></div><div class="approval-actions"><button type="button" class="approve" data-decision="approved"><span>通过</span></button><button type="button" class="reject" data-decision="rejected"><span>拒绝</span></button></div></div>`);
+      }
       if (content) parts.push(`<div class="section-label">结果</div><pre>${esc(content)}</pre>`);
       if (attempts.length) {
         parts.push('<div class="section-label">工具调用</div>');
@@ -262,7 +274,23 @@
         parts.push('<div class="empty">任务已提交，等待模型和工具返回…</div>');
       }
       $("detail").innerHTML = parts.join("");
+      $("detail").querySelectorAll(".approval-actions button").forEach((node) => {
+        node.addEventListener("click", () => approve(task.id, node.dataset.decision));
+      });
       $("detail-hint").textContent = task.finished_at ? `完成于 ${task.finished_at}` : "执行中";
+    }
+
+    async function approve(taskId, decision) {
+      try {
+        await api(`/api/tasks/${encodeURIComponent(taskId)}/approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decision })
+        });
+        await loadTasks();
+      } catch (error) {
+        alert(`审批失败：${error.message}`);
+      }
     }
 
     $("form").addEventListener("submit", async (event) => {
@@ -274,7 +302,7 @@
         const record = await api("/api/tasks", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ task, write: $("write").checked })
+          body: JSON.stringify({ task, write: $("write").checked, dangerous: $("dangerous").checked })
         });
         state.selected = record.id;
         $("task").value = "";

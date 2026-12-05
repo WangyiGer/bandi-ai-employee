@@ -10,12 +10,14 @@ from .tools.executor import ToolExecutor
 
 
 class M1ToolGate:
-    def __init__(self, client, run_id: str):
+    def __init__(self, client, run_id: str, approval_id: str | None = None):
         self.client = client
         self.run_id = run_id
+        self.approval_id = approval_id
 
     def __call__(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
-        return self.client.tool_call(self.run_id, tool, args)
+        return self.client.tool_call(self.run_id, tool, args,
+                                     approval_id=self.approval_id)
 
     def ack(self, tool: str, attempt_no: int, receipt: dict[str, Any]) -> None:
         self.client.ack_tool(self.run_id, attempt_no, receipt)
