@@ -2,10 +2,10 @@
 
 ## 改动文件
 
-- `v2/bandi/local_web.py`：启动时按 M1 状态恢复任务；running run 用 `finish(failed)` 收尾；实现 `run_id` 早期持久化。
+- `v2/bandi/local_web.py`：启动时按 M1 状态恢复任务；running/created run 用 `finish(failed)` 收尾；实现 `run_id` 早期持久化。
 - `v2/bandi/local_agent.py`：`run_task` 支持 `on_run` 回调，创建 M1 run 后立即回写任务。
-- `v2/tests/test_local_web.py`：新增等待审批保留、running 收尾、早期 run_id 回调测试。
-- `README.md`、`docs/01`、`docs/04`、`docs/07`：同步恢复行为与 192 tests。
+- `v2/tests/test_local_web.py`：新增等待审批保留、running 收尾、created 收尾、早期 run_id 回调测试。
+- `README.md`、`docs/01`、`docs/04`、`docs/07`：同步恢复行为与 193 tests。
 
 ## 真实演练
 
@@ -27,18 +27,23 @@
 - Web 收尾时 M1 因存在未回执 attempt 落 `outcome_unknown`。
 - 任务同为 `outcome_unknown`，预算 `remaining=500000, reserved=0`，未自动重试。
 
+### created
+
+- 用 M1 `create_run` 创建但未 `start` 的 run，插入 running 任务后重启 Web。
+- 恢复逻辑先 `start(reserve=0)` 再 `finish(failed)`；任务 `failed`，M1 run `failed`，预算 `500000/0/0`。
+
 ## 测试
 
 | 项 | 结果 |
 |---|---|
-| Python pytest | 192 passed |
+| Python pytest | 193 passed |
 | 等待审批强杀恢复 | `waiting_approval -> succeeded`，文件删除 |
 | 运行中强杀恢复 | `failed`，预算释放 |
 | outcome_unknown | 任务/M1 均 `outcome_unknown`，预算释放 |
+| created 收尾 | `failed`，预算释放 |
 | 八步门禁 | 8/8 pass（见 `var/delivery/latest.json`） |
 
 ## 已知限制
 
-- `created` 状态的中断 run 仍保守标 error，不自动 start/finish。
 - 恢复只覆盖本地 Web；飞书调度器的 `recover_interrupted` 仍是既有逻辑。
 - 飞书真实租户、20 单混合回归、Windows 服务化、M5 UAT 未做。

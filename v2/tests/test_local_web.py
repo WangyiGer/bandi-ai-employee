@@ -39,11 +39,16 @@ class RecoveryClient(FakeClient):
         self.status = status
         self.finish_status = finish_status
         self.run_id = None
+        self.started = None
         self.finished = None
 
     def get_run(self, run_id):
         self.run_id = run_id
         return {"run_id": run_id, "status": self.status}
+
+    def start_run(self, run_id, idempotency_key, reserve_micro_usd=None):
+        self.started = (run_id, reserve_micro_usd)
+        return {"run_id": run_id, "status": "running"}
 
     def finish_run(self, run_id, idempotency_key, outcome, charge_micro_usd, attempts):
         self.finished = (run_id, outcome, charge_micro_usd, attempts)
@@ -201,6 +206,26 @@ def test_http_recovery_closes_unfinished_run(tmp_path):
         restored = service.get("task-recover")
         assert restored["status"] == "outcome_unknown"
         assert "recovered_interrupted_run=outcome_unknown" in restored["error"]
+        assert client.finished == ("run-recover", "failed", 0, [])
+    finally:
+        service.close()
+
+
+def test_http_recovery_starts_then_closes_created_run(tmp_path):
+    path = tmp_path / "tasks.db"
+    store = TaskStore(path)
+    record = _interrupted_record()
+    record["status"] = "running"
+    store.create(record)
+    store.close()
+
+    client = RecoveryClient("created")
+    service = LocalTaskService(runner=fake_runner, db_path=path,
+                               m1_mode="http", client=client)
+    try:
+        restored = service.get("task-recover")
+        assert restored["status"] == "failed"
+        assert client.started == ("run-recover", 0)
         assert client.finished == ("run-recover", "failed", 0, [])
     finally:
         service.close()

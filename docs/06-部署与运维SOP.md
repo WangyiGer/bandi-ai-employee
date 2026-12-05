@@ -63,7 +63,7 @@ $env:PYTHONPATH = "E:\Ai员工\v2"
 python -m bandi.feishu.service
 ```
 
-服务启动时先执行 `recover_interrupted()`：只读 M1 状态，不自动重试可能已产生副作用的 run。M1 `running/created` 的中断派单会落 `dead`，保留 `run_id` 等待人工处理；M1 `waiting_approval` 会回到等待审批；M1 终态直接标 done。
+本地 Web 启动时先恢复中断任务：只读 M1 状态，不自动重试可能已产生副作用的 run。M1 `waiting_approval` 回到等待审批；终态直接同步；`running/created` 用 `finish(failed)` 收尾，预算释放，有未回执 attempt 时落 `outcome_unknown`。飞书调度器仍使用既有的 `recover_interrupted()` 死信策略。
 
 ## 4. 日常运维
 

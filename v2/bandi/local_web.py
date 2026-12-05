@@ -186,26 +186,35 @@ class LocalTaskService:
             elif run_status == "running":
                 # 进程已死，不能让 M1 一直占着预算。没有回执的尝试会被 M1 落为
                 # outcome_unknown；没有 issued 尝试则落 failed，均不自动重试。
-                try:
-                    closed = self.client.finish_run(
-                        str(run_id), f"recover-{task_id}-{uuid.uuid4().hex[:8]}",
-                        "failed", 0, [])
-                    final_status = str(closed.get("status") or "failed")
-                    self.store.update(task_id, status=final_status,
-                                      error=f"recovered_interrupted_run={final_status}",
-                                      finished_at=_now())
-                    items.append({"task_id": task_id, "result": final_status})
-                except Exception as exc:  # noqa: BLE001
-                    self.store.update(task_id, status="error",
-                                      error=f"recover_finish_failed: {type(exc).__name__}: {exc}",
-                                      finished_at=_now())
-                    items.append({"task_id": task_id, "result": "error_recover_finish"})
+                self._close_interrupted_run(task_id, str(run_id), status=run_status)
+                items.append({"task_id": task_id, "result": self.store.get(task_id)["status"]})
+            elif run_status == "created":
+                # 尚未 start，没有副作用；先 start（reserve 0）再 finish，避免留下 created。
+                self._close_interrupted_run(task_id, str(run_id), status=run_status)
+                items.append({"task_id": task_id, "result": self.store.get(task_id)["status"]})
             else:
                 self.store.update(task_id, status="error",
                                   error=f"interrupted_run_status={run_status}; manual review",
                                   finished_at=_now())
                 items.append({"task_id": task_id, "result": "error_interrupted"})
         return {"mode": "http", "count": len(items), "items": items}
+
+    def _close_interrupted_run(self, task_id: str, run_id: str, *, status: str) -> None:
+        """把已死进程留下的 running/created run 收到 failed，释放预算。"""
+        try:
+            if status == "created":
+                self.client.start_run(run_id, f"recover-start-{task_id}-{uuid.uuid4().hex[:8]}",
+                                      reserve_micro_usd=0)
+            closed = self.client.finish_run(
+                run_id, f"recover-{task_id}-{uuid.uuid4().hex[:8]}", "failed", 0, [])
+            final_status = str(closed.get("status") or "failed")
+            self.store.update(task_id, status=final_status,
+                              error=f"recovered_interrupted_run={final_status}",
+                              finished_at=_now())
+        except Exception as exc:  # noqa: BLE001
+            self.store.update(task_id, status="error",
+                              error=f"recover_finish_failed: {type(exc).__name__}: {exc}",
+                              finished_at=_now())
 
     def submit(self, task: str, *, write: bool = False, dangerous: bool = False) -> dict:
         text = str(task or "").strip()
