@@ -69,6 +69,16 @@ Invoke-RestMethod http://127.0.0.1:18888/api/health
 
 预期：`status=ok`、`model_ready=true`、`m1_ready=true`、`provider=openai`。
 
+### 3.1 候选包一键预检
+
+不改业务数据、只做临时目录验证：
+
+```powershell
+.\tools\verify-release.ps1 -PackageZip .\var\releases\bandi-v1.0.0-rc.1.zip -Port 18089
+```
+
+成功输出 `ok=true`、`contract_validate=ok`、`m1_status=ok`；脚本会检查端口、解包、执行 `bandi.ops validate`、启动 jar 做健康检查并在 finally 中清理临时目录和进程。
+
 ## 4. 真实 UAT 用例
 
 按顺序执行，每单记录任务 id、M1 run id、最终状态和证据路径。
