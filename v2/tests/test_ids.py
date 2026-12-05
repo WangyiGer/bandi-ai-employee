@@ -7,7 +7,9 @@ import pytest
 from bandi.ids import (
     approval_id,
     dispatch_id,
+    event_id,
     parse_approval_id,
+    parse_event_id,
     parse_run_id,
     parse_ulid,
     run_id,
@@ -31,6 +33,7 @@ def test_deterministic_ulid():
 def test_prefixed_ids():
     assert run_id().startswith("run-")
     assert approval_id().startswith("apv-")
+    assert event_id().startswith("evt-")
     assert re.fullmatch(r"dsp-\d{8}-[0-9A-Z]{6}", dispatch_id())
 
 
@@ -154,3 +157,47 @@ def test_parse_approval_id_invalid_characters():
         parse_approval_id("apv-" + "0" * 15 + "!")
     with pytest.raises(ValueError):
         parse_approval_id("apv-" + "0" * 15 + "a")
+
+
+def test_parse_event_id_roundtrip():
+    randomness = bytes(range(10))
+    value = event_id(now_ms=0, randomness=randomness)
+    assert len(value) == 20
+    assert value.startswith("evt-")
+    assert parse_event_id(value) == randomness
+
+
+def test_parse_event_id_roundtrip_zero():
+    value = event_id(now_ms=0, randomness=b"\x00" * 10)
+    assert value == "evt-" + "0" * 16
+    assert parse_event_id(value) == b"\x00" * 10
+
+
+def test_parse_event_id_prefix_error():
+    with pytest.raises(ValueError):
+        parse_event_id("run-" + "0" * 16)
+    with pytest.raises(ValueError):
+        parse_event_id("evt" + "0" * 16)
+    with pytest.raises(ValueError):
+        parse_event_id("EVT-" + "0" * 16)
+
+
+def test_parse_event_id_length_error():
+    with pytest.raises(ValueError):
+        parse_event_id("evt-" + "0" * 15)
+    with pytest.raises(ValueError):
+        parse_event_id("evt-" + "0" * 17)
+    with pytest.raises(ValueError):
+        parse_event_id("evt-")
+    with pytest.raises(ValueError):
+        parse_event_id("evt-" + "0" * 16 + "x")
+
+
+def test_parse_event_id_invalid_characters():
+    for bad in ("I", "L", "O", "U"):
+        with pytest.raises(ValueError):
+            parse_event_id("evt-" + "0" * 15 + bad)
+    with pytest.raises(ValueError):
+        parse_event_id("evt-" + "0" * 15 + "!")
+    with pytest.raises(ValueError):
+        parse_event_id("evt-" + "0" * 15 + "a")

@@ -107,3 +107,22 @@ def dispatch_id(now_ms: int | None = None, randomness: bytes | None = None) -> s
 
 def event_id(now_ms: int | None = None, randomness: bytes | None = None) -> str:
     return "evt-" + ulid(now_ms, randomness)[-16:]
+
+
+def parse_event_id(value: str) -> bytes:
+    """解析 20 字符事件 ID（evt- 前缀 + 16 字符 Crockford Base32），返回 10 字节随机数。
+
+    前缀、长度或字符非法抛 ValueError。
+    """
+    if not isinstance(value, str):
+        raise ValueError("value must be a string")
+    if len(value) != 20:
+        raise ValueError("event ID must be exactly 20 characters")
+    if not value.startswith("evt-"):
+        raise ValueError("event ID must start with 'evt-'")
+    body = value[4:]
+    for ch in body:
+        if ch not in CROCKFORD:
+            raise ValueError(f"invalid event ID character: {ch!r}")
+    random_value = _decode(body)
+    return random_value.to_bytes(10, "big")
