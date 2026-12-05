@@ -369,6 +369,7 @@ def test_selfdev_prompt_documents_shell_contract():
     assert "禁止使用 cd" in SELFDEV_SYSTEM_PROMPT
     assert "测试通过后立即停止调用工具" in SELFDEV_SYSTEM_PROMPT
     assert "metadata.next_offset" in SELFDEV_SYSTEM_PROMPT
+    assert "不得再运行同一文件" in SELFDEV_SYSTEM_PROMPT
 
 
 

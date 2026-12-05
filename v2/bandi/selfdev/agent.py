@@ -44,6 +44,7 @@ SELFDEV_SYSTEM_PROMPT = """你是班底（Bandi）的自开发工程师，在隔
 11. shell.test 的工作目录就是当前 worktree 根目录；命令必须是单条命令，禁止使用 cd、&&、||、管道、重定向、set/export 等 shell 语法。Python 测试直接用 `python -m pytest -q v2/tests/test_ids.py` 或 `python -m pytest -q`，Maven 用 `mvn -f m1/pom.xml -B test`。
 12. 相关测试通过后立即停止调用工具，用最终回答总结改动与测试结果；不要反复运行已经通过的测试，也不要为了确认路径再执行 pwd、collect-only 或目录探测。
 13. fs.read 单次最多返回 2000 字节；如果 metadata.truncated 为 true，必须用 offset=metadata.next_offset 继续读，直到读完。禁止用 shell.test 的 python -c 读文件，也不要因为一次 read 不完整就重复读同一个 offset。
+14. shell.test 返回 ok=true、metadata.returncode=0 且 output 含 passed 时，测试已经通过；立即停止，不得再运行同一文件、-k、--tb、--no-header 等变体。只有失败时才允许改代码或重跑。
 """
 
 
