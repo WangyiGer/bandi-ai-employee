@@ -156,7 +156,7 @@ python -m bandi.local_web --port 18888 --m1-mode http
 Web 也可以用强模型启动；任务和“自开发”共用同一个 provider：
 
 ```powershell
-$env:SENSENOVA_API_KEY = "<your-key>"
+# 先在当前终端设置 SENSENOVA_API_KEY，不要把密钥写入仓库
 python -m bandi.local_web --port 18888 --m1-mode http `
   --provider openai --api-key-env SENSENOVA_API_KEY `
   --base-url https://token.sensenova.cn/v1 --model sensenova-6.8-flash-lite
