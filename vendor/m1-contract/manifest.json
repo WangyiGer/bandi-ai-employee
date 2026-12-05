@@ -1,0 +1,21 @@
+{
+  "contract": "m1-contract",
+  "version": "v0.5.0",
+  "frozen": true,
+  "readonly": true,
+  "files": [
+    "status-transitions.json",
+    "tools.json",
+    "manifest.json",
+    "schemas/run-create.schema.json",
+    "schemas/run-view.schema.json",
+    "schemas/run-start.schema.json",
+    "schemas/run-finish.schema.json",
+    "schemas/run-resume.schema.json",
+    "schemas/tool-call.schema.json",
+    "schemas/approval-resolve.schema.json",
+    "fixtures/*.json"
+  ],
+  "fixture_count": 14,
+  "notes": "冻结契约：任何字节变化都会导致 FREEZE.sha256 校验失败。协议层历史名 djt-contract 仅保留在备注里，不改冻结件文件名。"
+}

@@ -1,0 +1,19 @@
+{
+  "name": "014_audit_digest",
+  "op": "audit_digest",
+  "input": {
+    "run_id": "run-01JC8Q2H00000000",
+    "seq_no": 4,
+    "event_type": "finished",
+    "payload": {
+      "outcome": "succeeded",
+      "charge_micro_usd": 132000,
+      "备注": "中文也要逐字节一致"
+    },
+    "prev_digest": "b71e0c0000000000000000000000000000000000000000000000000000000000"
+  },
+  "expected": {
+    "digest": "9420e63d1dc15fa9739a302de33fa2e2660a98ad9d42566dc102b362e400ebe6"
+  },
+  "expected_sha256": "bf8b4b90d2bb9fae0de759c748836dee57869ea90ef75b9c31e66b0d53929b6b"
+}

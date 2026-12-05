@@ -1,0 +1,22 @@
+{
+  "name": "013_finish_clean",
+  "op": "finish_plan",
+  "input": {
+    "requested_outcome": "succeeded",
+    "attempts": [
+      {
+        "attempt_no": 1,
+        "status": "acked"
+      },
+      {
+        "attempt_no": 2,
+        "status": "acked"
+      }
+    ]
+  },
+  "expected": {
+    "status": "succeeded",
+    "reason": "all_receipts_acked"
+  },
+  "expected_sha256": "40d0e684b27657347570e29f60bf658512e54720096795761df313cc69b1b3cb"
+}

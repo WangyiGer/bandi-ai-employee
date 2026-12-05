@@ -1,0 +1,13 @@
+{
+  "name": "005_transition_illegal",
+  "op": "transition",
+  "input": {
+    "from": "succeeded",
+    "to": "running"
+  },
+  "expected": {
+    "allowed": false,
+    "reason": "illegal"
+  },
+  "expected_sha256": "de214d00729ee775f1d1dedcb5afc28e393fae05c2e5ef2945c73650eb49492f"
+}

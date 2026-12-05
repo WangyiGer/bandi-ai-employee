@@ -1,0 +1,13 @@
+{
+  "name": "004_transition_forbidden",
+  "op": "transition",
+  "input": {
+    "from": "outcome_unknown",
+    "to": "running"
+  },
+  "expected": {
+    "allowed": false,
+    "reason": "forbidden"
+  },
+  "expected_sha256": "ab33c24a9e7bc1386180c67f9fa917a78692f032624003025a76d3e04ffd767c"
+}

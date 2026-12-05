@@ -1,0 +1,14 @@
+{
+  "name": "009_pep_allow",
+  "op": "pep",
+  "input": {
+    "capability_tier": 2,
+    "tool": "fs.write"
+  },
+  "expected": {
+    "decision": "allowed",
+    "tool": "fs.write",
+    "min_tier": 1
+  },
+  "expected_sha256": "dde5a0478462cb2ad4ddc81ccafa76eebb85fc30735d407a29212eace9c7fb84"
+}

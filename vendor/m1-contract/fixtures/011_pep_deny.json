@@ -1,0 +1,15 @@
+{
+  "name": "011_pep_deny",
+  "op": "pep",
+  "input": {
+    "capability_tier": 0,
+    "tool": "shell.exec"
+  },
+  "expected": {
+    "decision": "denied",
+    "reason": "capability_tier",
+    "tool": "shell.exec",
+    "min_tier": 2
+  },
+  "expected_sha256": "832058a0946ef4af26de25f1691af5bdda54c509e0baf01175bd859eb468b1f7"
+}

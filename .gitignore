@@ -1,0 +1,13 @@
+var/
+m1/target/
+**/__pycache__/
+.pytest_cache/
+*.pyc
+*.db
+*.db-shm
+*.db-wal
+*.log
+tools/apache-maven-3.9.9/
+tools/apache-maven-3.9.9-bin.zip
+.idea/
+.vscode/

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "m1-contract/run-finish.schema.json",
+  "title": "POST /runs/{id}/finish",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "idempotency_key",
+    "outcome",
+    "charge_micro_usd",
+    "attempts"
+  ],
+  "properties": {
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "failed",
+        "degraded"
+      ]
+    },
+    "charge_micro_usd": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "attempts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "attempt_no",
+          "receipt"
+        ],
+        "properties": {
+          "attempt_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "tool": {
+            "type": "string"
+          },
+          "receipt": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "contract": "m1-contract",
+  "version": "v0.5.0",
+  "tiers": {
+    "0": "只读：看文件、查状态",
+    "1": "工作区写入：改代码、跑测试",
+    "2": "危险动作：删除、执行 shell、对外发消息",
+    "3": "高危：删库、发布上线（本项目默认不授予）"
+  },
+  "tools": [
+    {
+      "name": "fs.read",
+      "min_tier": 0,
+      "danger": false,
+      "requires_approval": false
+    },
+    {
+      "name": "fs.list",
+      "min_tier": 0,
+      "danger": false,
+      "requires_approval": false
+    },
+    {
+      "name": "git.status",
+      "min_tier": 0,
+      "danger": false,
+      "requires_approval": false
+    },
+    {
+      "name": "fs.write",
+      "min_tier": 1,
+      "danger": false,
+      "requires_approval": false
+    },
+    {
+      "name": "shell.test",
+      "min_tier": 1,
+      "danger": false,
+      "requires_approval": false
+    },
+    {
+      "name": "http.get",
+      "min_tier": 1,
+      "danger": false,
+      "requires_approval": false
+    },
+    {
+      "name": "fs.delete",
+      "min_tier": 2,
+      "danger": true,
+      "requires_approval": true
+    },
+    {
+      "name": "shell.exec",
+      "min_tier": 2,
+      "danger": true,
+      "requires_approval": true
+    },
+    {
+      "name": "mail.send",
+      "min_tier": 2,
+      "danger": true,
+      "requires_approval": true
+    },
+    {
+      "name": "db.drop",
+      "min_tier": 3,
+      "danger": true,
+      "requires_approval": true
+    }
+  ]
+}

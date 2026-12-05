@@ -1,0 +1,13 @@
+{
+  "name": "003_transition_allowed",
+  "op": "transition",
+  "input": {
+    "from": "created",
+    "to": "running"
+  },
+  "expected": {
+    "allowed": true,
+    "reason": "ok"
+  },
+  "expected_sha256": "b325d4ff8c778eaf713e1eb7beba430565f060b550dc0edf33dcc0198126d318"
+}

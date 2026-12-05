@@ -1,0 +1,16 @@
+{
+  "name": "006_budget_reserve_ok",
+  "op": "budget_reserve",
+  "input": {
+    "limit": 500000,
+    "spent": 100000,
+    "reserved": 50000,
+    "request": 200000
+  },
+  "expected": {
+    "ok": true,
+    "reserved_after": 250000,
+    "remaining": 150000
+  },
+  "expected_sha256": "97fa8e3d47c3b1aedf96767e116562826461d161c33019ba3d5b24448f908bbc"
+}

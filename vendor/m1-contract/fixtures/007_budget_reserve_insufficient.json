@@ -1,0 +1,17 @@
+{
+  "name": "007_budget_reserve_insufficient",
+  "op": "budget_reserve",
+  "input": {
+    "limit": 500000,
+    "spent": 100000,
+    "reserved": 50000,
+    "request": 400000
+  },
+  "expected": {
+    "ok": false,
+    "error": "budget_exceeded",
+    "available": 350000,
+    "requested": 400000
+  },
+  "expected_sha256": "b24478fb8facd7c7ba4be2b27aab8c4b1bcca74f636eb58791e48a7537212d92"
+}

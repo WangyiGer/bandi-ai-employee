@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "m1-contract/run-start.schema.json",
+  "title": "POST /runs/{id}/start",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "idempotency_key"
+  ],
+  "properties": {
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "reserve_micro_usd": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

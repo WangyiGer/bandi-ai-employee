@@ -1,0 +1,33 @@
+{
+  "name": "002_canonical_echo",
+  "op": "canonical_echo",
+  "input": {
+    "z": 1,
+    "a": "中文\u0001emoji🚀",
+    "nested": {
+      "b": [
+        1,
+        2,
+        3
+      ],
+      "a": true
+    },
+    "empty": {},
+    "nil": null
+  },
+  "expected": {
+    "z": 1,
+    "a": "中文\u0001emoji🚀",
+    "nested": {
+      "b": [
+        1,
+        2,
+        3
+      ],
+      "a": true
+    },
+    "empty": {},
+    "nil": null
+  },
+  "expected_sha256": "8af148519da2d82884235e539d120fa9621abcd6a510484bc912baeb999c3585"
+}

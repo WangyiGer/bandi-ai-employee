@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "m1-contract/run-view.schema.json",
+  "title": "GET /runs/{id}",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "status",
+    "assignee",
+    "capability_tier",
+    "budget",
+    "last_event_seq",
+    "audit_head",
+    "contract_version",
+    "created_at",
+    "updated_at"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "created",
+        "running",
+        "waiting_approval",
+        "paused",
+        "degraded",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "outcome_unknown"
+      ]
+    },
+    "assignee": {
+      "type": "string"
+    },
+    "capability_tier": {
+      "type": "integer"
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limit",
+        "spent",
+        "reserved",
+        "remaining"
+      ],
+      "properties": {
+        "limit": {
+          "type": "integer"
+        },
+        "spent": {
+          "type": "integer"
+        },
+        "reserved": {
+          "type": "integer"
+        },
+        "remaining": {
+          "type": "integer"
+        }
+      }
+    },
+    "last_event_seq": {
+      "type": "integer"
+    },
+    "audit_head": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "contract_version": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string"
+    }
+  }
+}

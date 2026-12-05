@@ -1,0 +1,25 @@
+{
+  "name": "012_finish_outcome_unknown",
+  "op": "finish_plan",
+  "input": {
+    "requested_outcome": "succeeded",
+    "attempts": [
+      {
+        "attempt_no": 1,
+        "status": "acked"
+      },
+      {
+        "attempt_no": 2,
+        "status": "issued"
+      }
+    ]
+  },
+  "expected": {
+    "status": "outcome_unknown",
+    "reason": "unacked_attempts",
+    "unacked": [
+      2
+    ]
+  },
+  "expected_sha256": "0a9fb58bea2806adea8fd39c26ca5c3f8178e21551c7a9cf7bd039e5a8b628bd"
+}

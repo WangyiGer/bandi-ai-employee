@@ -1,0 +1,30 @@
+{
+  "name": "001_idempotency_key",
+  "op": "idempotency_key",
+  "input": {
+    "dispatch": {
+      "dispatch_id": "dsp-20261205-0001",
+      "source": "feishu",
+      "assignee": "coder-01",
+      "requester": "ou_owner_01",
+      "priority": 5,
+      "task": {
+        "title": "修复登录页报错",
+        "text": "把登录页的报错修一下，别动支付模块",
+        "boundary": {
+          "allow": [
+            "v2/login/**",
+            "docs/**"
+          ],
+          "deny": [
+            "vendor/**"
+          ]
+        }
+      }
+    }
+  },
+  "expected": {
+    "idempotency_key": "5555eede34cf8fef3c7351c83a36a0ab5e8766b0e0d456d421db6a515153c200"
+  },
+  "expected_sha256": "63973deafb7303fdff5bced627557970f8bb1a87043188b594d08c584e25aaa1"
+}

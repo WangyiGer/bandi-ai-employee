@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "m1-contract/tool-call.schema.json",
+  "title": "POST /runs/{id}/tool-calls",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tool",
+    "args"
+  ],
+  "properties": {
+    "tool": {
+      "type": "string"
+    },
+    "args": {
+      "type": "object"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "approval_id": {
+      "type": "string"
+    }
+  }
+}

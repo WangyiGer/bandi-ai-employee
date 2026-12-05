@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from bandi.dispatch.models import from_text
+from bandi.dispatch.queue import FileDispatchQueue
+from bandi.feishu.outbox import CardOutbox, DeadletterStore
+from bandi.feishu.transport import FakeTransport
+from bandi.governance.gate import GovernanceGate
+from bandi.governance.store import GovernanceStore
+from bandi.m1client import StubM1Client
+from bandi.scheduler.scheduler import PendingStore, Scheduler
+
+
+def build(tmp_path: Path, pool_size: int = 2):
+    store = GovernanceStore(tmp_path / "governance.db")
+    queue = FileDispatchQueue(tmp_path / "queue")
+    transport = FakeTransport()
+    outbox = CardOutbox(transport, DeadletterStore(tmp_path / "outbox.db"))
+    client = StubM1Client()
+    pending = PendingStore(tmp_path / "scheduler.db")
+    scheduler = Scheduler(queue, client, GovernanceGate(store), outbox, store,
+                          pool_size=pool_size, pending_store=pending, run_agent=False)
+    return scheduler, queue, client, store, transport, pending
+
+
+def test_tick_runs_dispatch_to_success(tmp_path):
+    scheduler, queue, client, store, transport, pending = build(tmp_path)
+    dispatch = from_text("修复登录页", source="verify")
+    queue.submit(dispatch)
+    assert scheduler.tick() == 1
+    payload = queue.find(dispatch.dispatch_id)
+    assert payload["_queue"]["status"] == "done"
+    run = client.get_run(payload["_queue"]["run_id"])
+    assert run["status"] == "succeeded"
+    assert store.metrics()["runs"] == 1
+    assert transport.sent
+
+
+def test_dangerous_dispatch_waits_for_approval_then_approved(tmp_path):
+    scheduler, queue, client, store, transport, pending = build(tmp_path)
+    dispatch = from_text("删掉旧日志", source="verify")
+    queue.submit(dispatch)
+    scheduler.tick()
+    payload = queue.find(dispatch.dispatch_id)
+    assert payload["_queue"]["status"] == "awaiting_approval"
+    run_id = payload["_queue"]["run_id"]
+    approval_id = payload["_queue"]["approval_id"]
+    assert client.get_run(run_id)["status"] == "waiting_approval"
+
+    client.resolve_approval(run_id, approval_id, "approved", "ou_owner", f"ap-{run_id}")
+    result = scheduler.on_approval_resolved(run_id, approval_id, "approved", "ou_owner")
+    assert result["status"] == "succeeded"
+    assert queue.find(dispatch.dispatch_id)["_queue"]["status"] == "done"
+
+
+def test_dangerous_dispatch_denied(tmp_path):
+    scheduler, queue, client, store, transport, pending = build(tmp_path)
+    dispatch = from_text("删掉旧日志", source="verify")
+    queue.submit(dispatch)
+    scheduler.tick()
+    payload = queue.find(dispatch.dispatch_id)
+    run_id = payload["_queue"]["run_id"]
+    approval_id = payload["_queue"]["approval_id"]
+
+    client.resolve_approval(run_id, approval_id, "denied", "ou_owner", f"ap-{run_id}")
+    result = scheduler.on_approval_resolved(run_id, approval_id, "denied", "ou_owner")
+    assert result["reason"] == "denied"
+    assert queue.find(dispatch.dispatch_id)["_queue"]["status"] == "dead"
+    assert client.get_run(run_id)["status"] == "cancelled"
+
+
+def test_pool_size_limits_active_slots(tmp_path):
+    scheduler, queue, client, store, transport, pending = build(tmp_path, pool_size=2)
+    for index in range(5):
+        queue.submit(from_text(f"修复登录页 {index}", source="verify"))
+    assert scheduler.run_until_idle() == 5
+    assert len(list((tmp_path / "queue" / "done").glob("*.json"))) == 5
+
+
+def test_replay_dead_dispatch(tmp_path):
+    scheduler, queue, client, store, transport, pending = build(tmp_path)
+    dispatch = from_text("修复登录页", source="verify")
+    queue.submit(dispatch)
+    queue.claim_next(0)
+    queue.mark_dead(dispatch.dispatch_id, "boom")
+    result = scheduler.replay_dead(dispatch.dispatch_id)
+    assert result["_queue"]["status"] == "queued"
+    scheduler.tick()
+    assert queue.find(dispatch.dispatch_id)["_queue"]["status"] == "done"
+
+
+def test_metrics_reject_rate(tmp_path):
+    scheduler, queue, client, store, transport, pending = build(tmp_path)
+    dispatch = from_text("删掉旧日志", source="verify")
+    queue.submit(dispatch)
+    scheduler.tick()
+    payload = queue.find(dispatch.dispatch_id)
+    run_id = payload["_queue"]["run_id"]
+    approval_id = payload["_queue"]["approval_id"]
+    client.resolve_approval(run_id, approval_id, "denied", "ou", f"x-{run_id}")
+    scheduler.on_approval_resolved(run_id, approval_id, "denied", "ou")
+    metrics = store.metrics()
+    assert metrics["runs"] == 1
+    assert metrics["rejected_runs"] == 0
+    assert metrics["reject_rate"] == 0.0
+
+
+def test_unknown_run_approval_returns_not_continued(tmp_path):
+    scheduler, _, _, _, _, _ = build(tmp_path)
+    assert scheduler.on_approval_resolved("run-nope", "apv", "approved", "ou")["continued"] is False

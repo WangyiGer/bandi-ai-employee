@@ -1,0 +1,14 @@
+{
+  "name": "010_pep_approval",
+  "op": "pep",
+  "input": {
+    "capability_tier": 2,
+    "tool": "fs.delete"
+  },
+  "expected": {
+    "decision": "approval_required",
+    "tool": "fs.delete",
+    "min_tier": 2
+  },
+  "expected_sha256": "b134ce78ab33834b7a6aaa9bfcc7a005ad55ba159a6572c8c169039d5c9a94d6"
+}

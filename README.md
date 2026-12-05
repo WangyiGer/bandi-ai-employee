@@ -1,0 +1,163 @@
+# 班底 · AI 员工经营系统（代码级还原）
+
+这是对《秦莉杭-班底AI员工经营系统-项目表述》的一套**可运行、可对拍、可验收**的还原实现。目标不是做界面 demo，而是把文档里的经营系统落到可执行的控制面、编排层、账本和门禁上。
+
+- 工程署名：WangyiGer
+- 还原范围：Java M1 控制面 + Python V2 编排层 + 冻结契约 + 双端 golden 对拍 + 两级验收 + 只读控制台
+- 默认完全本地运行，不依赖云模型、飞书凭据或外部数据库
+
+## 1. 它解决什么问题
+
+文档里的系统要同时管住四件事：
+
+1. **一个任务只能有一个状态真相**：9 态 run、合法转移、终态与禁止自动重试。
+2. **钱和副作用必须先记账**：整数 micro-USD 预算、reserve/charge/release、issued/acked 副作用账本。
+3. **危险动作必须过人**：PEP ToolPolicy、审批挂起、拒绝后零副作用、审批通过只产生一次 attempt。
+4. **跨 run 的活不能塞进单 run 状态机**：派单队列、治理闸、池大小、飞书卡片、交付门禁放在 V2。
+
+## 2. 目录
+
+```
+E:\Ai员工
+├─ m1/                         Java M1 控制面（JDK HttpServer + Jackson + SQLite）
+│  ├─ pom.xml
+│  └─ src/main/java/com/bandi/m1/...
+├─ v2/                         Python V2 编排层
+│  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
+│  │                           feishu / worker / scheduler
+│  ├─ tests/                   131 条 pytest
+│  ├─ delivery_gate.py         八步交付门禁
+│  └─ verify.py                两级验收（runtime + policy）
+├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
+├─ vendor/m1-contract/         冻结契约 + 14 个 golden fixtures + FREEZE.sha256
+├─ docs/                       分析、架构、门禁、回滚
+├─ .handoff/                   TASK / RESULT 回执
+├─ tools/                      Maven 本地发行版与脚本
+└─ var/                        运行时数据（git 忽略）
+```
+
+## 3. 快速开始
+
+### 3.1 环境
+
+- Windows + PowerShell 7
+- JDK 17（本机 `D:\develop\JDK17`；文档原要求 Java 21，见“已知偏差”）
+- Python 3.13
+- Maven 3.9.9（已放在 `tools/apache-maven-3.9.9`，无需系统 PATH）
+
+### 3.2 跑测试
+
+```powershell
+# Java：77 条 JUnit
+.\tools\mvn.ps1 -f .\m1\pom.xml -B test
+
+# Python：131 条 pytest
+cd .\v2
+$env:PYTHONPATH = (Resolve-Path .)
+python -m pytest -q
+```
+
+### 3.3 启动 M1
+
+```powershell
+java -jar .\m1\target\m1.jar `
+  --port 18080 `
+  --data .\var\m1 `
+  --contracts .\vendor\m1-contract
+```
+
+M1 只监听 `127.0.0.1`。默认 `GET /runs` 返回 `404 not_wired`，这是刻意的：不提供会骗人的空列表，调用方必须退回“队列 + 单个 GET /runs/{id}”。
+
+### 3.4 两级验收
+
+```powershell
+python .\v2\verify.py --level all
+```
+
+- runtime 4 项：health、完整成功闭环、重复投递只执行一次、审批拒绝零副作用
+- policy 5 项：R1 单一状态机、R2 单一 M1 入口、R6 只看 turn_end、回执、touchstone 零密钥
+
+### 3.5 八步交付门禁
+
+```powershell
+python .\v2\delivery_gate.py --task .\.handoff\TASK-0001.md --strict-docs
+```
+
+退出码：`0` 全过 / `2` 代码判红 / `1` 环境错误。结果写到 `var/delivery/<head12>.json` 与 `var/delivery/latest.json`。
+
+### 3.6 只读控制台
+
+```powershell
+python .\console\readonly_console.py --json          # 无窗口，适合脚本
+python .\console\readonly_console.py --gui           # tkinter 只读窗口
+```
+
+控制台只有 GET 和文件读取，没有写入口；这是对 Tauri 控制台“只读”语义的复刻。
+
+## 4. 关键设计
+
+### 4.1 状态机
+
+- 9 态：`created / running / waiting_approval / paused / degraded / succeeded / failed / cancelled / outcome_unknown`
+- 11 条合法边（文档写“9 条”，但为了让 `degraded` 和 `outcome_unknown -> cancelled` 可达，必须补 2 条；这是显式修订）
+- 1 条显式禁止边：`outcome_unknown -> running`（R4，禁止自动重试）
+- 终态：`succeeded / failed / cancelled / outcome_unknown / degraded`
+
+### 4.2 钱
+
+所有金额是整数 micro-USD，JCS 遇到 float 直接抛错：
+
+- `limit = spent + reserved + remaining`
+- `reserve` 只能从 remaining 里占
+- `charge > reserved` 返回 `409 budget_exceeded`
+- 拒绝审批时释放预算，`side_effects = 0`
+
+### 4.3 副作用
+
+- 工具放行先写 `issued`，拿到回执改 `acked`
+- `finish` 时仍有 `issued`，run 落 `outcome_unknown`
+- `outcome_unknown` 再 `resume` 返回 `409 already_terminal`
+- 这是“先记账、后动手”的最小闭环
+
+### 4.4 审批
+
+- 危险工具返回 `202 approval_required`，run 进入 `waiting_approval`
+- 拒绝：run `cancelled`，预算释放，副作用 0
+- 通过：run 回 `running`，带 `approval_id` 重试，只产生一次 attempt
+
+### 4.5 审计
+
+- 摘要：`sha256(canonical({seq_no,event_type,run_id,payload,prev_digest}))`
+- genesis：`"0"*64`
+- `GET /runs/{id}/audit` 返回 `ok / events / head / items`
+- JCS 键按 UTF-16 code unit 排序，Java/Python 双端独立实现并对拍
+
+## 5. 已知偏差与边界
+
+这些不是“漏做”，是为了在当前机器上可复现而做的显式取舍：
+
+1. **Java 17 替代 Java 21**：本机只有 JDK 17，`pom.xml` 用 `release 17`；Maven 构建与 77 条测试全绿。
+2. **11 条合法边替代文档的 9 条**：否则 `degraded` 与 `outcome_unknown -> cancelled` 不可达。
+3. **`GET /runs` 故意 404**：不返回空列表，避免调用方把“没查到”当“没有任务”导致重复执行。
+4. **Tauri -> tkinter 只读控制台**：环境没有 Rust 工具链；保留“只读、无写入口”的语义。
+5. **飞书长连接未接线**：`LarkTransport` 懒加载 `lark-oapi`，缺依赖/凭据时抛 `NotWiredError`；本地用 `FakeTransport` 跑闭环。
+6. **DeepSeek / 真实 headless Agent 未接线**：worker 用确定性 scenario 产出 JSONL，验证 turn_end 判定与调度闭环；真实模型适配点集中在 `worker/runtime.py`。
+7. **默认 `BANDI_M1_MODE=stub`**：测试不会误连真控制面；连真 M1 必须显式 `BANDI_M1_MODE=http`。
+
+## 6. 验收基线
+
+| 项 | 结果 |
+|---|---|
+| Java JUnit | 77 tests, 0 failures, 0 errors |
+| Python pytest | 131 passed |
+| 契约 golden | 14 fixtures 双端逐字节一致 |
+| runtime 验收 | 4/4 |
+| policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
+| 交付门禁 | 见 `var/delivery/latest.json` |
+
+## 7. 文档
+
+- [项目分析与还原说明](docs/01-项目分析与还原说明.md)
+- [架构与契约](docs/02-架构与契约.md)
+- [交付门禁](docs/03-交付门禁.md)
+- [回滚手册](docs/ROLLBACK.md)

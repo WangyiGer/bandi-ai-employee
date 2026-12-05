@@ -1,0 +1,144 @@
+"""飞书卡片：纯函数构造，方便单测与快照；不在这里发网络请求。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from ..dispatch.models import Dispatch
+
+CST = timezone(timedelta(hours=8))
+
+
+def _header(title: str, template: str = "blue") -> dict[str, Any]:
+    return {
+        "template": template,
+        "title": {"tag": "plain_text", "content": title},
+    }
+
+
+def _div(content: str) -> dict[str, Any]:
+    return {"tag": "div", "text": {"tag": "lark_md", "content": content}}
+
+
+def _button(text: str, kind: str, value: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "tag": "button",
+        "text": {"tag": "plain_text", "content": text},
+        "type": kind,
+        "value": value,
+    }
+
+
+def confirm_card(dispatch: Dispatch, position: int) -> dict[str, Any]:
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": _header("🛠 已接活", "blue"),
+        "elements": [
+            _div(f"**任务**：{dispatch.task_title()}"),
+            _div(f"**派给**：{dispatch.assignee}　**排队位置**：第 {position} 位"),
+            _div(f"**派单号**：{dispatch.dispatch_id}"),
+        ],
+    }
+
+
+def approval_card(run_id: str, approval_id: str, tool: str, task_title: str) -> dict[str, Any]:
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": _header("⚠️ 危险动作待审批", "orange"),
+        "elements": [
+            _div(f"**任务**：{task_title}"),
+            _div(f"**要做的事**：`{tool}`"),
+            _div(f"**run**：{run_id}"),
+            {
+                "tag": "action",
+                "actions": [
+                    _button("继续", "primary", {
+                        "kind": "run_approval", "run_id": run_id,
+                        "approval_id": approval_id, "decision": "approved",
+                    }),
+                    _button("取消", "danger", {
+                        "kind": "run_approval", "run_id": run_id,
+                        "approval_id": approval_id, "decision": "denied",
+                    }),
+                ],
+            },
+        ],
+    }
+
+
+def dispatch_approval_card(dispatch: Dispatch, reason: dict[str, Any]) -> dict[str, Any]:
+    detail = reason.get("word") or reason.get("kind") or "需要人工确认"
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": _header("⚠️ 派活待确认", "orange"),
+        "elements": [
+            _div(f"**任务**：{dispatch.task_title()}"),
+            _div(f"**触发原因**：{detail}"),
+            {
+                "tag": "action",
+                "actions": [
+                    _button("放行", "primary", {
+                        "kind": "dispatch_approval", "dispatch_id": dispatch.dispatch_id,
+                        "decision": "approved",
+                    }),
+                    _button("拒绝", "danger", {
+                        "kind": "dispatch_approval", "dispatch_id": dispatch.dispatch_id,
+                        "decision": "denied",
+                    }),
+                ],
+            },
+        ],
+    }
+
+
+def result_card(run: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
+    status = str(run.get("status", "unknown"))
+    ok = status == "succeeded"
+    spent = int((run.get("budget") or {}).get("spent", 0))
+    header = _header("✅ 已完成" if ok else f"❌ 未通过：{status}", "green" if ok else "red")
+    changes = evidence.get("changes") or []
+    tests = evidence.get("tests") or {}
+    lines = [
+        f"**改了啥**：{len(changes)} 个文件" + (f"（{', '.join(changes[:3])}）" if changes else ""),
+        f"**跑了啥检查**：{tests.get('summary', '未记录')}",
+        f"**花了多少**：${spent / 1_000_000:.4f}",
+        f"**run**：{run.get('run_id')}",
+    ]
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": header,
+        "elements": [_div("\n".join(lines))],
+    }
+
+
+def alert_card(run_id: str | None, reason: str, detail: str = "") -> dict[str, Any]:
+    lines = [f"**原因**：{reason}"]
+    if detail:
+        lines.append(f"**详情**：{detail}")
+    if run_id:
+        lines.append(f"**run**：{run_id}")
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": _header("🚨 异常提醒", "red"),
+        "elements": [_div("\n".join(lines))],
+    }
+
+
+def daily_card(metrics: dict[str, Any], handoff: dict[str, Any],
+               when: datetime | None = None) -> dict[str, Any]:
+    when = when or datetime.now(CST)
+    cost = int(metrics.get("cost_micro_usd", 0))
+    reject_rate = float(metrics.get("reject_rate", 0.0))
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": _header(f"📊 日报 {when.date().isoformat()}", "turquoise"),
+        "elements": [
+            _div(
+                f"**任务数**：{metrics.get('runs', 0)}\n"
+                f"**花费**：${cost / 1_000_000:.4f}\n"
+                f"**打回率**：{reject_rate:.2%}\n"
+                f"**交接回执**：{handoff.get('results', 0)}"
+            )
+        ],
+    }

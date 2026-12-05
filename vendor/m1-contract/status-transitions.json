@@ -1,0 +1,99 @@
+{
+  "contract": "m1-contract",
+  "version": "v0.5.0",
+  "states": [
+    "created",
+    "running",
+    "waiting_approval",
+    "paused",
+    "degraded",
+    "succeeded",
+    "failed",
+    "cancelled",
+    "outcome_unknown"
+  ],
+  "initial": "created",
+  "terminal": [
+    "succeeded",
+    "failed",
+    "cancelled",
+    "outcome_unknown",
+    "degraded"
+  ],
+  "transitions": [
+    {
+      "from": "created",
+      "to": "running",
+      "allowed": true,
+      "remark": "开工：created -> running"
+    },
+    {
+      "from": "running",
+      "to": "waiting_approval",
+      "allowed": true,
+      "remark": "危险工具：running -> waiting_approval"
+    },
+    {
+      "from": "waiting_approval",
+      "to": "running",
+      "allowed": true,
+      "remark": "审批通过：waiting_approval -> running"
+    },
+    {
+      "from": "waiting_approval",
+      "to": "cancelled",
+      "allowed": true,
+      "remark": "审批拒绝：waiting_approval -> cancelled"
+    },
+    {
+      "from": "running",
+      "to": "paused",
+      "allowed": true,
+      "remark": "人工暂停：running -> paused"
+    },
+    {
+      "from": "paused",
+      "to": "running",
+      "allowed": true,
+      "remark": "续跑：paused -> running"
+    },
+    {
+      "from": "running",
+      "to": "succeeded",
+      "allowed": true,
+      "remark": "成功终态：running -> succeeded"
+    },
+    {
+      "from": "running",
+      "to": "failed",
+      "allowed": true,
+      "remark": "失败终态：running -> failed"
+    },
+    {
+      "from": "running",
+      "to": "degraded",
+      "allowed": true,
+      "remark": "降级终态：running -> degraded"
+    },
+    {
+      "from": "running",
+      "to": "outcome_unknown",
+      "allowed": true,
+      "remark": "有 issued 未 acked：running -> outcome_unknown"
+    },
+    {
+      "from": "outcome_unknown",
+      "to": "cancelled",
+      "allowed": true,
+      "remark": "人确认作废：outcome_unknown -> cancelled（禁止回到 running）"
+    }
+  ],
+  "forbidden": [
+    {
+      "from": "outcome_unknown",
+      "to": "running",
+      "allowed": false,
+      "remark": "R4：结果未知禁止自动重试；人确认后只能取消或新建 run"
+    }
+  ]
+}
