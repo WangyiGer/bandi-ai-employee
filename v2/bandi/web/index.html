@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>班底 · 本地控制台</title>
+  <style>
+    :root {
+      --bg: #0f1220;
+      --panel: #1a1e2f;
+      --panel-2: #20263a;
+      --line: #303852;
+      --text: #e9edf7;
+      --muted: #9aa5bd;
+      --gold: #d4af37;
+      --gold-2: #f0d77a;
+      --green: #58d68d;
+      --red: #ff7b7b;
+      --blue: #7fb3ff;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      background: radial-gradient(1200px 700px at 75% -10%, #232b4a 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      line-height: 1.6;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      backdrop-filter: blur(14px);
+      background: rgba(15, 18, 32, .82);
+      border-bottom: 1px solid var(--line);
+    }
+    .header-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 16px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .mark {
+      width: 34px; height: 34px; border-radius: 10px;
+      display: grid; place-items: center;
+      color: #15182a; font-weight: 900;
+      background: linear-gradient(135deg, var(--gold-2), var(--gold));
+      box-shadow: 0 0 0 1px rgba(212,175,55,.35), 0 8px 24px rgba(212,175,55,.16);
+    }
+    .brand b { font-size: 16px; letter-spacing: .04em; }
+    .brand small { display: block; color: var(--muted); font-size: 12px; }
+    .health { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 26px 22px 54px;
+      display: grid;
+      grid-template-columns: minmax(320px, .9fr) minmax(0, 1.25fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .panel {
+      background: linear-gradient(180deg, rgba(32,38,58,.96), rgba(26,30,47,.96));
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: 0 18px 50px rgba(0,0,0,.22);
+    }
+    h2 { margin: 0 0 4px; font-size: 15px; letter-spacing: .04em; }
+    .hint { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+    textarea {
+      width: 100%;
+      min-height: 126px;
+      resize: vertical;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #121625;
+      color: var(--text);
+      padding: 12px 13px;
+      font: inherit;
+      outline: none;
+    }
+    textarea:focus { border-color: rgba(212,175,55,.65); box-shadow: 0 0 0 3px rgba(212,175,55,.10); }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+    label.check { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; cursor: pointer; }
+    input[type="checkbox"] { accent-color: var(--gold); }
+    button {
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      color: #171a29;
+      background: linear-gradient(135deg, var(--gold-2), var(--gold));
+      box-shadow: 0 8px 20px rgba(212,175,55,.18);
+    }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .task-list { display: flex; flex-direction: column; gap: 9px; margin-top: 14px; }
+    .task {
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      padding: 11px 12px;
+      background: rgba(18,22,37,.56);
+      cursor: pointer;
+      transition: border-color .16s, transform .16s, background .16s;
+    }
+    .task:hover, .task.active { border-color: rgba(212,175,55,.55); background: rgba(212,175,55,.06); transform: translateY(-1px); }
+    .task-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .task-text { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 8px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); }
+    .badge.succeeded { color: var(--green); border-color: rgba(88,214,141,.35); }
+    .badge.failed, .badge.error { color: var(--red); border-color: rgba(255,123,123,.35); }
+    .badge.running, .badge.queued { color: var(--blue); border-color: rgba(127,179,255,.35); }
+    .badge.waiting_approval { color: var(--gold-2); border-color: rgba(212,175,55,.4); }
+    .meta { color: var(--muted); font-size: 11px; margin-top: 4px; }
+    .empty { color: var(--muted); font-size: 12px; padding: 18px 0; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+    .detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 12px; }
+    .detail-task { margin: 0; font-size: 15px; line-height: 1.55; }
+    .section-label { color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; margin: 16px 0 6px; }
+    pre {
+      margin: 0;
+      padding: 12px 13px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: #101422;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      font: 12px/1.65 "Cascadia Code", Consolas, monospace;
+      color: #dbe4f7;
+      max-height: 320px;
+      overflow: auto;
+    }
+    .attempt { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 4px 0; }
+    .attempt b { color: var(--text); font-weight: 600; }
+    .error { color: var(--red); font-size: 12px; white-space: pre-wrap; }
+    .footer { max-width: 1180px; margin: 0 auto; padding: 0 22px 26px; color: #69738c; font-size: 11px; }
+    @media (max-width: 860px) {
+      main { grid-template-columns: 1fr; }
+      .header-inner { padding: 13px 16px; }
+      main { padding: 18px 16px 42px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="mark">B</div>
+        <div><b>班底 · 本地控制台</b><small>Ollama + 受控工具 + M1</small></div>
+      </div>
+      <div class="health"><span class="dot"></span><span id="health">连接中</span></div>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>派一个任务</h2>
+      <p class="hint">默认只读；勾选后才允许写文件、跑测试、HTTP GET。危险工具不在此开放。</p>
+      <form id="form">
+        <textarea id="task" maxlength="4000" placeholder="例如：读取 README.md，用三句话总结这个项目；只读，不要修改文件。"></textarea>
+        <div class="row">
+          <label class="check"><input type="checkbox" id="write"><span>允许写文件 / 跑测试</span></label>
+          <button id="submit" type="submit"><span>提交任务</span></button>
+        </div>
+      </form>
+      <div class="section-label">任务</div>
+      <div id="tasks" class="task-list"><div class="empty">暂无任务</div></div>
+    </section>
+
+    <section class="panel">
+      <div class="detail-head">
+        <div><h2>执行详情</h2><p class="hint" id="detail-hint">选择左侧任务查看</p></div>
+      </div>
+      <div id="detail"><div class="empty">还没有选择任务</div></div>
+    </section>
+  </main>
+  <div class="footer">本地模式 · 只监听 127.0.0.1 · 不上传文件、不连接飞书</div>
+
+  <script>
+    const state = { tasks: [], selected: null, timer: null };
+    const $ = (id) => document.getElementById(id);
+    const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+    const badge = (status) => `<span class="badge ${esc(status)}">${esc(status)}</span>`;
+
+    async function api(path, options) {
+      const response = await fetch(path, options);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      return body;
+    }
+
+    async function loadHealth() {
+      try {
+        const health = await api("/api/health");
+        $("health").textContent = `${health.model} · ${health.m1_mode} · 在线`;
+      } catch (error) {
+        $("health").textContent = "离线";
+      }
+    }
+
+    async function loadTasks() {
+      try {
+        const data = await api("/api/tasks");
+        state.tasks = data.tasks || [];
+        renderTasks();
+        if (state.selected) {
+          try { renderDetail(await api(`/api/tasks/${encodeURIComponent(state.selected)}`)); }
+          catch (error) { /* 任务可能刚被清空 */ }
+        }
+      } catch (error) {
+        $("tasks").innerHTML = `<div class="error">${esc(error.message)}</div>`;
+      }
+    }
+
+    function renderTasks() {
+      const box = $("tasks");
+      if (!state.tasks.length) {
+        box.innerHTML = '<div class="empty">暂无任务</div>';
+        return;
+      }
+      box.innerHTML = state.tasks.map((task) => `
+        <div class="task ${state.selected === task.id ? "active" : ""}" data-id="${esc(task.id)}">
+          <div class="task-top"><span class="task-text">${esc(task.task)}</span>${badge(task.status)}</div>
+          <div class="meta">${esc(task.id)} · ${task.write ? "可写" : "只读"} · ${esc(task.created_at)}</div>
+        </div>`).join("");
+      box.querySelectorAll(".task").forEach((node) => {
+        node.addEventListener("click", async () => {
+          state.selected = node.dataset.id;
+          renderTasks();
+          renderDetail(await api(`/api/tasks/${encodeURIComponent(state.selected)}`));
+        });
+      });
+    }
+
+    function renderDetail(task) {
+      const result = task.result || {};
+      const content = result.content || "";
+      const attempts = Array.isArray(result.attempts) ? result.attempts : [];
+      const usage = result.usage || {};
+      const parts = [];
+      parts.push(`<div class="detail-head"><div><h2>执行详情</h2><p class="hint">${esc(task.id)} · ${esc(task.created_at)}</p></div>${badge(task.status)}</div>`);
+      parts.push(`<div class="section-label">任务</div><pre>${esc(task.task)}</pre>`);
+      if (task.error) parts.push(`<div class="section-label">错误</div><div class="error">${esc(task.error)}</div>`);
+      if (content) parts.push(`<div class="section-label">结果</div><pre>${esc(content)}</pre>`);
+      if (attempts.length) {
+        parts.push('<div class="section-label">工具调用</div>');
+        parts.push(attempts.map((attempt) => `<div class="attempt"><b>${esc(attempt.tool)}</b><span>attempt ${esc(attempt.attempt_no)}</span><span>${attempt.receipt && attempt.receipt.ok ? "ok" : "failed"}</span></div>`).join(""));
+      }
+      if (usage.prompt_tokens || usage.completion_tokens) {
+        parts.push(`<div class="section-label">用量</div><pre>prompt ${esc(usage.prompt_tokens || 0)} · completion ${esc(usage.completion_tokens || 0)} · cost ${esc(usage.cost_micro_usd || 0)} micro-USD</pre>`);
+      }
+      if (!content && !attempts.length && !task.error) {
+        parts.push('<div class="empty">任务已提交，等待模型和工具返回…</div>');
+      }
+      $("detail").innerHTML = parts.join("");
+      $("detail-hint").textContent = task.finished_at ? `完成于 ${task.finished_at}` : "执行中";
+    }
+
+    $("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const task = $("task").value.trim();
+      if (!task) return;
+      $("submit").disabled = true;
+      try {
+        const record = await api("/api/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ task, write: $("write").checked })
+        });
+        state.selected = record.id;
+        $("task").value = "";
+        await loadTasks();
+      } catch (error) {
+        alert(`提交失败：${error.message}`);
+      } finally {
+        $("submit").disabled = false;
+      }
+    });
+
+    loadHealth();
+    loadTasks();
+    state.timer = setInterval(loadTasks, 2500);
+  </script>
+</body>
+</html>

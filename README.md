@@ -25,7 +25,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   180 条 pytest
+│  ├─ tests/                   183 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -51,7 +51,7 @@ E:\Ai员工
 # Java：77 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：180 条 pytest
+# Python：183 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -124,6 +124,25 @@ python -m bandi.local_agent --task "读取 README.md，用一句话说明这个�
 
 常用参数：`--model qwen3:4b`、`--base-url http://127.0.0.1:11434/v1`、`--m1-mode stub|http`、`--max-turns 6`。
 
+### 3.9 本地 Web 控制台（替代飞书，推荐先跑这个）
+
+不依赖飞书、不需要 App ID/Secret，只在本机启动一个页面：
+
+```powershell
+cd E:\Ai员工
+$env:PYTHONPATH = "E:\Ai员工\v2"
+python -m bandi.local_web --port 18888
+```
+
+浏览器打开 `http://127.0.0.1:18888`。页面可以：
+
+- 输入自然语言任务并提交；
+- 看任务状态、工具调用、模型用量和最终结果；
+- 默认只读，勾选“允许写文件 / 跑测试”后才开放 `fs.write/shell.test/http.get`；
+- 危险工具（删除、shell.exec、mail、db）不在本机控制台开放。
+
+安全边界：只监听 `127.0.0.1`，没有公网入口、没有登录体系，适合单机开发/验收；多人使用应换成正式 Web 控制台或接回飞书。
+
 ## 4. 关键设计
 
 ### 4.1 状态机
@@ -180,7 +199,7 @@ python -m bandi.local_agent --task "读取 README.md，用一句话说明这个�
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 77 tests, 0 failures, 0 errors |
-| Python pytest | 180 passed（当前工作区，含本机 Ollama 与 M1/M2/M3/M4 离线测试） |
+| Python pytest | 183 passed（当前工作区，含本机 Web/Ollama 与 M1/M2/M3/M4 离线测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
