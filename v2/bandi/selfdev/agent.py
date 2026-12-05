@@ -176,6 +176,10 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
                 error_text = "agent produced no file changes"
             else:
                 error_text = "agent produced no file changes; no tool calls were made"
+        elif result.reason_kind == "max_turns" and changes.changed_files and report.ok:
+            # 模型已经写入并通过审查，只是没有余量做最后总结；补丁仍然可用，但不能冒充完整成功。
+            final_outcome = "degraded"
+            error_text = "max turns reached after file changes; review passed"
         elif result.outcome == "succeeded" and report.ok:
             final_outcome = "succeeded"
         elif result.outcome == "succeeded":

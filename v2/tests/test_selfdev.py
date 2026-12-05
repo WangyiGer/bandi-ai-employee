@@ -263,6 +263,45 @@ def test_selfdev_retries_once_when_model_only_returns_text(tmp_path):
     assert any(tool == "fs.write" for tool, _ in client.tool_calls)
 
 
+class MaxTurnsProvider:
+    def __init__(self):
+        self.turn = 0
+
+    def chat(self, messages, tools=None, **kwargs):
+        self.turn += 1
+        return ProviderResponse(
+            content="继续写",
+            tool_calls=[ToolCall(f"call-{self.turn}", "fs.write", {
+                "path": "v2/bandi/max_turns_feature.py",
+                "content": "def max_turns_feature():\n    return 1\n",
+            })],
+            usage=Usage(5, 3, 1),
+        )
+
+
+def test_selfdev_keeps_patch_when_max_turns_reached(tmp_path):
+    root = make_repo(tmp_path)
+    client = FakeM1()
+    result = run_selfdev(
+        requirement="新增一个 max_turns_feature 函数",
+        root=root,
+        m1_mode="stub",
+        client=client,
+        provider=MaxTurnsProvider(),
+        max_turns=2,
+        task_id="sd-max-turns",
+        run_tests=False,
+        run_dir=tmp_path / "run",
+        worktree_base=tmp_path / "worktrees",
+        reviewer=lambda worktree, run_tests, timeout: review_repository(
+            worktree, run_tests=False, timeout=timeout),
+    )
+    assert result["status"] == "degraded"
+    assert result["changed_files"] == ["v2/bandi/max_turns_feature.py"]
+    assert "max turns reached" in result["error"]
+    assert Path(result["patch_path"]).is_file()
+
+
 def test_selfdev_with_no_changes_is_degraded(tmp_path):
     root = make_repo(tmp_path)
     client = FakeM1()
@@ -307,6 +346,8 @@ def test_selfdev_marks_degraded_when_m1_finish_fails(tmp_path):
     )
     assert result["status"] == "degraded"
     assert "m1 finish failed" in result["error"]
+
+
 
 
 
