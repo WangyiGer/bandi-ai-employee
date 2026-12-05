@@ -40,6 +40,30 @@ class ExpiredClient(FakeClient):
                             code="approval_expired")
 
 
+class FakeReport:
+    ok = True
+    summary = "审查通过：0 条提示，0 组测试失败"
+
+    def to_dict(self):
+        return {"ok": True, "summary": self.summary, "findings": [], "tests": [],
+                "changed_files": [], "counts": {"error": 0, "warn": 0, "info": 0}}
+
+
+def fake_reviewer(*, root, run_tests):
+    return FakeReport()
+
+
+def fake_developer(**kwargs):
+    if kwargs.get("on_run"):
+        kwargs["on_run"]("run-develop")
+    return {"status": "succeeded", "mode": "develop", "run_id": "run-develop",
+            "worktree": "var/selfdev/worktrees/sd-test",
+            "patch_path": "var/selfdev/runs/sd-test/changes.patch",
+            "diff_stat": "1 file changed", "changed_files": ["v2/bandi/x.py"],
+            "review": {"ok": True, "summary": "审查通过", "findings": [], "tests": []},
+            "content": "done", "attempts": [], "usage": {}}
+
+
 class RecoveryClient(FakeClient):
     def __init__(self, status, finish_status="failed"):
         super().__init__()
@@ -104,6 +128,46 @@ def test_health_reports_unreachable_model(tmp_path):
         assert health["status"] == "degraded"
         assert health["model_ready"] is False
         assert "URLError" in health["dependency_error"] or "Connection" in health["dependency_error"]
+    finally:
+        service.close()
+
+
+def test_review_mode_runs_reviewer_without_write(tmp_path):
+    service = LocalTaskService(runner=fake_runner, reviewer=fake_reviewer,
+                               db_path=tmp_path / "tasks.db")
+    try:
+        record = service.submit("审查当前项目", mode="review", write=True, dangerous=True)
+        assert record["mode"] == "review"
+        assert record["write"] is False
+        assert record["dangerous"] is False
+        done = wait_done(service, record["id"])
+        assert done["status"] == "succeeded"
+        assert done["result"]["review"]["ok"] is True
+        assert done["run_id"] is None
+    finally:
+        service.close()
+
+
+def test_develop_mode_uses_isolated_developer(tmp_path):
+    seen = {}
+
+    def developer(**kwargs):
+        seen.update(kwargs)
+        if kwargs.get("on_run"):
+            kwargs["on_run"]("run-develop")
+        return fake_developer(**kwargs)
+
+    service = LocalTaskService(runner=fake_runner, developer=developer,
+                               db_path=tmp_path / "tasks.db")
+    try:
+        record = service.submit("加一个小功能", mode="develop")
+        assert record["mode"] == "develop"
+        assert record["write"] is True
+        done = wait_done(service, record["id"])
+        assert done["status"] == "succeeded"
+        assert done["run_id"] == "run-develop"
+        assert done["result"]["patch_path"].endswith("changes.patch")
+        assert seen["requirement"] == "加一个小功能"
     finally:
         service.close()
 

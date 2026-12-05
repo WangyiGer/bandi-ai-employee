@@ -1,0 +1,171 @@
+"""自开发 runner：隔离 worktree → AgentLoop 改代码 → 测试 → 审查 → 补丁。
+
+安全边界：
+- 只在 `git worktree` 临时副本里写，主工作区不变；
+- 只开放 fs.read/fs.list/fs.write/shell.test/git.status，不开放删除/shell.exec；
+- 不自动 commit、不自动 apply，补丁留给人工审阅；
+- 审查或测试失败，M1 run 落 failed/degraded，不冒充成功。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from .. import config
+from ..m1client import make_client
+from ..worker.loop import AgentConfig
+from ..worker.providers.ollama import OllamaProvider
+from ..worker.runner import run_agent_task
+from ..worker.tools.executor import ToolExecutor
+from .review import ReviewReport, review_repository, write_report
+from .workspace import capture_changes, create_worktree, remove_worktree
+
+SELFDEV_TOOLS = {"fs.read", "fs.list", "fs.write", "shell.test", "git.status"}
+
+SELFDEV_SYSTEM_PROMPT = """你是班底（Bandi）的自开发工程师，在隔离的 git worktree 中工作。
+你的任务不是“给建议”，而是做出最小、可测试、可审查的代码改动。
+
+硬性规则：
+1. 只修改当前工作区内的文件；绝对不要碰 .git、var、.env、密钥文件。
+2. 不执行 git commit / git checkout / git reset / git clean；不安装依赖；不访问外网。
+3. 先读项目结构和相关代码/测试，再改；改动尽量小，不做无关重构。
+4. 改完必须运行相关测试（pytest / mvn）并等待真实结果；不要编造测试通过。
+5. 不删除文件，不调用 shell.exec、fs.delete、mail.send、db.drop。
+6. 完成后用简洁中文说明：改了哪些文件、为什么改、测试命令与结果、还有什么风险。
+7. 如果需求无法在现有边界内完成，直接说明阻塞点，不要假装完成。
+"""
+
+
+class SelfDevError(RuntimeError):
+    pass
+
+
+def _task_id() -> str:
+    return f"sd-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
+                model: str = "qwen3:4b",
+                base_url: str = "http://127.0.0.1:11434/v1",
+                m1_mode: str = config.M1_MODE, client=None,
+                provider=None, max_turns: int = 12,
+                budget_micro_usd: int = config.DEFAULT_BUDGET_MICRO_USD,
+                task_id: str | None = None, run_tests: bool = True,
+                timeout: float = 180.0, run_dir: str | Path | None = None,
+                worktree_base: str | Path | None = None,
+                reviewer=review_repository,
+                on_run=None) -> dict[str, Any]:
+    """执行一次自开发。返回结构化结果；所有产物落在 var/selfdev/runs/<task_id>/。"""
+    text = str(requirement or "").strip()
+    if not text:
+        raise SelfDevError("requirement is required")
+    task_id = task_id or _task_id()
+    run_dir = Path(run_dir) if run_dir is not None else config.VAR / "selfdev" / "runs" / task_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    client = client or make_client(m1_mode)
+    worktree = create_worktree(root, task_id, base_dir=worktree_base)
+    run_id: str | None = None
+    started = False
+    result = None
+    changes = None
+    report: ReviewReport | None = None
+    final_outcome = "failed"
+    try:
+        suffix = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}"
+        run = client.create_run(
+            idempotency_key=f"selfdev-{suffix}",
+            dispatch_id=f"selfdev-{suffix}",
+            assignee="selfdev",
+            capability_tier=1,
+            budget_micro_usd=budget_micro_usd,
+            source="desktop",
+        )
+        run_id = str(run["run_id"])
+        if on_run is not None:
+            on_run(run_id)
+        client.start_run(run_id, f"start-{run_id}", reserve_micro_usd=budget_micro_usd)
+        started = True
+
+        executor = ToolExecutor(
+            worktree,
+            deny=[".git", "var", ".env"],
+            command_allow={"python", "python.exe", "python3", "pytest", "mvn", "mvn.cmd", "git"},
+            timeout=timeout,
+        )
+        provider = provider or OllamaProvider(model=model, base_url=base_url)
+        prompt = (
+            f"需求：{text}\n\n"
+            f"工作区：{worktree}\n"
+            "请先查看项目结构、README、相关代码和测试，再改代码。"
+            "改完运行相关测试，并说明改动与风险。不要提交、不要改主工作区。"
+        )
+        config_ = AgentConfig(max_turns=max_turns, system_prompt=SELFDEV_SYSTEM_PROMPT,
+                              allowed_tools=set(SELFDEV_TOOLS))
+        result = run_agent_task(
+            provider=provider, executor=executor, client=client, run_id=run_id,
+            task_text=prompt,
+            boundary={"allow": ["."], "deny": [".git", "var", ".env"]},
+            config=config_,
+        )
+        if result.reason_kind == "approval_required":
+            client.cancel_run(run_id, f"cancel-{run_id}", reason="selfdev_approval_not_supported")
+            raise SelfDevError("自开发只允许安全工具，不应触发审批；已取消 M1 run")
+
+        changes = capture_changes(worktree, output_dir=run_dir)
+        report = reviewer(worktree, run_tests=run_tests, timeout=timeout)
+        write_report(report, run_dir)
+        if result.outcome == "succeeded" and report.ok:
+            final_outcome = "succeeded"
+        elif result.outcome == "succeeded":
+            final_outcome = "degraded"
+        _write_json(run_dir / "agent.json", {
+            "run_id": run_id, "task_id": task_id, "requirement": text,
+            "result": result.to_dict(),
+        })
+        summary = {
+            "status": final_outcome,
+            "mode": "develop",
+            "task_id": task_id,
+            "run_id": run_id,
+            "requirement": text,
+            "worktree": str(worktree),
+            "patch_path": changes.patch_path,
+            "diff_stat": changes.diff_stat,
+            "changed_files": changes.changed_files,
+            "review": report.to_dict(),
+            "content": result.final_content,
+            "error": result.error,
+            "usage": result.to_dict()["usage"],
+            "agent": {"reason_kind": result.reason_kind, "outcome": result.outcome},
+        }
+        _write_json(run_dir / "result.json", summary)
+        return summary
+    except Exception:
+        if run_id is None:
+            # 还没创建 M1 run 就失败：不留下无主 worktree。
+            try:
+                remove_worktree(root, worktree)
+            except Exception:
+                pass
+        raise
+    finally:
+        if run_id is not None:
+            try:
+                if not started:
+                    # create 成功但 start 失败时，先以 reserve=0 进入 running，再失败收尾。
+                    client.start_run(run_id, f"recover-start-{run_id}", reserve_micro_usd=0)
+                client.finish_run(
+                    run_id, f"finish-{run_id}", final_outcome, 0,
+                    list(getattr(result, "attempts", []) or []) if result else [],
+                )
+            except Exception:  # noqa: BLE001 - 收尾失败不能盖掉真实结果
+                pass

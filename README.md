@@ -8,12 +8,13 @@
 
 ## 1. 它解决什么问题
 
-文档里的系统要同时管住四件事：
+文档里的系统要同时管住五件事：
 
 1. **一个任务只能有一个状态真相**：9 态 run、合法转移、终态与禁止自动重试。
 2. **钱和副作用必须先记账**：整数 micro-USD 预算、reserve/charge/release、issued/acked 副作用账本。
 3. **危险动作必须过人**：PEP ToolPolicy、审批挂起、拒绝后零副作用、审批通过只产生一次 attempt。
 4. **跨 run 的活不能塞进单 run 状态机**：派单队列、治理闸、池大小、飞书卡片、交付门禁放在 V2。
+5. **改自己之前先隔离**：确定性审查器 + git worktree 自开发 + 人工审补丁，不自动改主工作区。
 
 ## 2. 目录
 
@@ -25,7 +26,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   195 条 pytest
+│  ├─ tests/                   204 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -51,7 +52,7 @@ E:\Ai员工
 # Java：82 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：195 条 pytest
+# Python：204 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -144,6 +145,7 @@ python -m bandi.local_web --port 18888 --m1-mode http
 浏览器打开 `http://127.0.0.1:18888`。页面可以：
 
 - 输入自然语言任务并提交；
+- 任务模式支持“执行任务 / 代码审查 / 自开发”：审查走确定性规则 + 测试，自开发走隔离 worktree，结果页分别展示审查报告或补丁信息；
 - 看任务状态、工具调用、模型用量和最终结果；
 - 任务历史写入 `var/local_web/tasks.db`，服务重启后仍能查看；
 - 默认只读，勾选“允许写文件 / 跑测试”后才开放 `fs.write/shell.test/http.get`；
@@ -153,6 +155,32 @@ python -m bandi.local_web --port 18888 --m1-mode http
 - `/api/health` 会探测 Ollama 与 M1；依赖掉线时返回 `degraded`，页面健康条显示“模型不可达 / M1 不可达”，不再固定显示在线。
 
 安全边界：只监听 `127.0.0.1`，没有公网入口、没有登录体系，适合单机开发/验收；多人使用应换成正式 Web 控制台或接回飞书。
+
+### 3.10 自查与自开发（隔离 worktree）
+
+Bandi 可以审查自己的仓库，也可以在隔离副本里改代码、跑测试、产出补丁：
+
+```powershell
+cd E:\Ai员工
+$env:PYTHONPATH = "E:\Ai员工\v2"
+
+# 确定性审查；--no-tests 只做静态检查
+python -m bandi.selfdev review --root E:\Ai员工 --json --out .\var\selfdev\review-latest
+
+# 在 git worktree 里自开发；主工作区必须 clean
+python -m bandi.selfdev develop `
+  --requirement "在 v2/bandi/calc.py 中新增 multiply(a, b) 函数，保持 add 不变" `
+  --model qwen3:4b `
+  --m1-mode http
+```
+
+安全边界：
+
+- 只开放 `fs.read/fs.list/fs.write/shell.test/git.status`，不开放删除、`shell.exec`、发邮件、删库；
+- Agent 只在 `git worktree` 临时副本里写，主工作区不变；
+- 不自动 commit / merge / apply；补丁落在 `var/selfdev/runs/<task_id>/changes.patch`，由人审阅后 `git apply`；
+- 审查器按固定规则查语法、裸 `except`、`shell=True`、硬编码密钥、绕过 M1 入口、`TODO/FIXME`、diff 空白错误，并可选跑 pytest/Maven；
+- 完整说明与人工合入步骤见 `docs/09-自查与自开发.md`。
 
 ## 4. 关键设计
 
@@ -210,7 +238,7 @@ python -m bandi.local_web --port 18888 --m1-mode http
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 82 tests, 0 failures, 0 errors |
-| Python pytest | 195 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复与强杀恢复测试） |
+| Python pytest | 204 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复、强杀恢复、自查与自开发测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
@@ -226,4 +254,5 @@ python -m bandi.local_web --port 18888 --m1-mode http
 - [部署与运维 SOP](docs/06-部署与运维SOP.md)
 - [验收记录](docs/07-验收记录.md)
 - [GitHub 参考项目对照](docs/08-GitHub参考项目对照.md)
+- [自查与自开发](docs/09-自查与自开发.md)
 - [回滚手册](docs/ROLLBACK.md)

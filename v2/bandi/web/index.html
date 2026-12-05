@@ -87,6 +87,16 @@
       outline: none;
     }
     textarea:focus { border-color: rgba(212,175,55,.65); box-shadow: 0 0 0 3px rgba(212,175,55,.10); }
+    select {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #121625;
+      color: var(--text);
+      padding: 9px 11px;
+      font: inherit;
+      outline: none;
+    }
+    select:focus { border-color: rgba(212,175,55,.65); }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
     label.check { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; cursor: pointer; }
     input[type="checkbox"] { accent-color: var(--gold); }
@@ -146,6 +156,19 @@
     .approval-args { margin: 2px 0 0; padding: 6px 8px; max-width: 620px; max-height: 120px; overflow: auto;
       color: var(--text); font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-all;
       background: rgba(0,0,0,.18); border: 1px solid var(--line); border-radius: 6px; }
+    .review-summary { border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; font-size: 12px; }
+    .review-summary.ok { color: var(--green); border-color: rgba(88,214,141,.35); background: rgba(88,214,141,.06); }
+    .review-summary.bad { color: var(--red); border-color: rgba(255,123,123,.35); background: rgba(255,123,123,.06); }
+    .review-files { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+    .review-files code { font-size: 11px; color: var(--muted); background: rgba(0,0,0,.18); padding: 2px 6px; border-radius: 5px; }
+    .review-list, .test-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+    .finding, .test-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11px;
+      border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; background: rgba(18,22,37,.5); }
+    .finding.error b, .test-line.bad b { color: var(--red); }
+    .finding.warn b { color: var(--gold-2); }
+    .finding.info b { color: var(--blue); }
+    .finding code, .test-line code { color: var(--muted); font-size: 10px; }
+    .test-line.ok b { color: var(--green); }
     .approval-actions { display: flex; gap: 8px; flex-shrink: 0; }
     .approval-actions button { padding: 8px 12px; box-shadow: none; }
     .approval-actions button.reject { background: transparent; color: var(--red); border: 1px solid rgba(255,123,123,.4); }
@@ -171,10 +194,15 @@
   <main>
     <section class="panel">
       <h2>派一个任务</h2>
-      <p class="hint">默认只读；勾选后才允许写文件、跑测试、HTTP GET。危险工具不在此开放。</p>
+      <p class="hint">执行任务默认只读；代码审查只读并跑测试；自开发只改隔离 worktree，不自动合并。</p>
       <form id="form">
-        <textarea id="task" maxlength="4000" placeholder="例如：读取 README.md，用三句话总结这个项目；只读，不要修改文件。"></textarea>
+        <textarea id="task" maxlength="4000" placeholder="执行任务：读取 README.md 并总结。&#10;代码审查：检查当前项目并跑测试。&#10;自开发：在隔离 worktree 里完成一个小需求，产出补丁。"></textarea>
         <div class="row">
+          <select id="mode" aria-label="任务类型">
+            <option value="task">执行任务</option>
+            <option value="review">代码审查</option>
+            <option value="develop">自开发</option>
+          </select>
           <label class="check"><input type="checkbox" id="write"><span>允许写文件 / 跑测试</span></label>
           <label class="check"><input type="checkbox" id="dangerous"><span>危险工具（需审批）</span></label>
           <button id="submit" type="submit"><span>提交任务</span></button>
@@ -200,6 +228,8 @@
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
     }[ch]));
     const badge = (status) => `<span class="badge ${esc(status)}">${esc(status)}</span>`;
+    const MODE_LABELS = { task: "执行", review: "审查", develop: "自开发" };
+    const modeLabel = (mode) => MODE_LABELS[mode] || "执行";
 
     async function api(path, options) {
       const response = await fetch(path, options);
@@ -244,7 +274,7 @@
       box.innerHTML = state.tasks.map((task) => `
         <div class="task ${state.selected === task.id ? "active" : ""}" data-id="${esc(task.id)}">
           <div class="task-top"><span class="task-text">${esc(task.task)}</span>${badge(task.status)}</div>
-          <div class="meta">${esc(task.id)} · ${task.write ? "可写" : "只读"} · ${esc(task.created_at)}</div>
+          <div class="meta">${esc(task.id)} · ${esc(modeLabel(task.mode))} · ${task.write ? "可写" : "只读"} · ${esc(task.created_at)}</div>
         </div>`).join("");
       box.querySelectorAll(".task").forEach((node) => {
         node.addEventListener("click", async () => {
@@ -260,17 +290,40 @@
       const content = result.content || "";
       const attempts = Array.isArray(result.attempts) ? result.attempts : [];
       const usage = result.usage || {};
+      const mode = task.mode || result.mode || "task";
+      const review = result.review || null;
       const parts = [];
-      parts.push(`<div class="detail-head"><div><h2>执行详情</h2><p class="hint">${esc(task.id)} · ${esc(task.created_at)}</p></div>${badge(task.status)}</div>`);
+      parts.push(`<div class="detail-head"><div><h2>${esc(modeLabel(mode))}详情</h2><p class="hint">${esc(task.id)} · ${esc(task.created_at)}</p></div>${badge(task.status)}</div>`);
       parts.push(`<div class="section-label">任务</div><pre>${esc(task.task)}</pre>`);
       if (task.error) parts.push(`<div class="section-label">错误</div><div class="error">${esc(task.error)}</div>`);
+      if (review) {
+        parts.push(`<div class="section-label">审查</div>`);
+        parts.push(`<div class="review-summary ${review.ok ? "ok" : "bad"}">${esc(review.summary || "")}</div>`);
+        if (review.changed_files && review.changed_files.length) {
+          parts.push(`<div class="review-files">${review.changed_files.map((name) => `<code>${esc(name)}</code>`).join(" ")}</div>`);
+        }
+        const findings = Array.isArray(review.findings) ? review.findings : [];
+        if (findings.length) {
+          parts.push(`<div class="review-list">${findings.map((item) => `<div class="finding ${esc(item.severity)}"><b>${esc(item.severity)}</b><span>${esc(item.rule)}</span><code>${esc(item.file)}:${esc(item.line)}</code><span>${esc(item.message)}</span></div>`).join("")}</div>`);
+        }
+        const tests = Array.isArray(review.tests) ? review.tests : [];
+        if (tests.length) {
+          parts.push(`<div class="test-list">${tests.map((item) => `<div class="test-line ${item.ok ? "ok" : "bad"}"><b>${item.ok ? "PASS" : "FAIL"}</b><span>${esc(item.name)}</span><code>${esc(item.command)}</code></div>`).join("")}</div>`);
+        }
+      }
+      if (mode === "develop" && result.worktree) {
+        parts.push(`<div class="section-label">隔离工作区</div><pre>${esc(result.worktree)}\n补丁：${esc(result.patch_path || "")}\n\n${esc(result.diff_stat || "无 diff")}</pre>`);
+        if (result.changed_files && result.changed_files.length) {
+          parts.push(`<div class="section-label">变更文件</div><pre>${esc(result.changed_files.join("\n"))}</pre>`);
+        }
+      }
       if (task.status === "waiting_approval") {
         const pending = result.pending || {};
         const pendingArgs = JSON.stringify(pending.args || {}, null, 2);
         parts.push(`<div class="section-label">审批</div>`);
         parts.push(`<div class="approval-box"><div class="approval-text"><b>${esc(pending.tool || "危险工具")}</b><span>审批绑定本次工具与参数，只放行一次；超时未处理会自动拒绝。</span><pre class="approval-args">${esc(pendingArgs)}</pre></div><div class="approval-actions"><button type="button" class="approve" data-decision="approved"><span>通过</span></button><button type="button" class="reject" data-decision="rejected"><span>拒绝</span></button></div></div>`);
       }
-      if (content) parts.push(`<div class="section-label">结果</div><pre>${esc(content)}</pre>`);
+      if (content && mode !== "review") parts.push(`<div class="section-label">${mode === "develop" ? "开发说明" : "结果"}</div><pre>${esc(content)}</pre>`);
       if (attempts.length) {
         parts.push('<div class="section-label">工具调用</div>');
         parts.push(attempts.map((attempt) => `<div class="attempt"><b>${esc(attempt.tool)}</b><span>attempt ${esc(attempt.attempt_no)}</span><span>${attempt.receipt && attempt.receipt.ok ? "ok" : "failed"}</span></div>`).join(""));
@@ -278,7 +331,7 @@
       if (usage.prompt_tokens || usage.completion_tokens) {
         parts.push(`<div class="section-label">用量</div><pre>prompt ${esc(usage.prompt_tokens || 0)} · completion ${esc(usage.completion_tokens || 0)} · cost ${esc(usage.cost_micro_usd || 0)} micro-USD</pre>`);
       }
-      if (!content && !attempts.length && !task.error) {
+      if (!content && !attempts.length && !task.error && !review) {
         parts.push('<div class="empty">任务已提交，等待模型和工具返回…</div>');
       }
       $("detail").innerHTML = parts.join("");
@@ -301,6 +354,16 @@
       }
     }
 
+    $("mode").addEventListener("change", () => {
+      const mode = $("mode").value;
+      const write = $("write");
+      const dangerous = $("dangerous");
+      write.disabled = mode !== "task";
+      dangerous.disabled = mode !== "task";
+      if (mode === "review") { write.checked = false; dangerous.checked = false; }
+      if (mode === "develop") { write.checked = true; dangerous.checked = false; }
+    });
+
     $("form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const task = $("task").value.trim();
@@ -310,7 +373,7 @@
         const record = await api("/api/tasks", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ task, write: $("write").checked, dangerous: $("dangerous").checked })
+          body: JSON.stringify({ task, mode: $("mode").value, write: $("write").checked, dangerous: $("dangerous").checked })
         });
         state.selected = record.id;
         $("task").value = "";

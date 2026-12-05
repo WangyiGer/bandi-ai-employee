@@ -23,6 +23,8 @@ from . import config
 from .errors import ConflictError, M1InteractionError
 from .local_agent import resume_task, run_task
 from .m1client import make_client
+from .selfdev.agent import run_selfdev
+from .selfdev.review import review_repository
 from .worker.providers.ollama import probe_model
 
 WEB_ROOT = Path(__file__).with_name("web")
@@ -45,6 +47,7 @@ class TaskStore:
             """CREATE TABLE IF NOT EXISTS tasks (
                 id TEXT PRIMARY KEY,
                 task TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'task',
                 write INTEGER NOT NULL DEFAULT 0,
                 dangerous INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL,
@@ -56,15 +59,19 @@ class TaskStore:
                 error TEXT
             )"""
         )
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(tasks)")}
+        if "mode" not in columns:
+            self.conn.execute("ALTER TABLE tasks ADD COLUMN mode TEXT NOT NULL DEFAULT 'task'")
         self.conn.commit()
 
     def create(self, record: dict) -> None:
         self.conn.execute(
             """INSERT INTO tasks
-               (id, task, write, dangerous, status, created_at, started_at, finished_at,
+               (id, task, mode, write, dangerous, status, created_at, started_at, finished_at,
                 run_id, result_json, error)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (record["id"], record["task"], int(record["write"]), int(record["dangerous"]),
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (record["id"], record["task"], record.get("mode", "task"),
+             int(record["write"]), int(record["dangerous"]),
              record["status"], record["created_at"], record.get("started_at"),
              record.get("finished_at"), record.get("run_id"),
              json.dumps(record.get("result"), ensure_ascii=False)
@@ -101,11 +108,12 @@ class TaskStore:
 
     def list(self) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT id, task, write, dangerous, status, created_at, finished_at, run_id
+            """SELECT id, task, mode, write, dangerous, status, created_at, finished_at, run_id
                FROM tasks ORDER BY created_at DESC, id DESC"""
         ).fetchall()
         return [{
-            "id": row["id"], "task": row["task"], "write": bool(row["write"]),
+            "id": row["id"], "task": row["task"], "mode": row["mode"],
+            "write": bool(row["write"]),
             "dangerous": bool(row["dangerous"]), "status": row["status"],
             "created_at": row["created_at"], "finished_at": row["finished_at"],
             "run_id": row["run_id"],
@@ -126,6 +134,7 @@ class TaskStore:
 
 class LocalTaskService:
     def __init__(self, *, runner=run_task, resumer=resume_task,
+                 reviewer=review_repository, developer=run_selfdev,
                  model: str = "qwen3:4b",
                  base_url: str = "http://127.0.0.1:11434/v1",
                  m1_mode: str = config.M1_MODE, max_turns: int = 6,
@@ -133,6 +142,8 @@ class LocalTaskService:
                  client=None):
         self.runner = runner
         self.resumer = resumer
+        self.reviewer = reviewer
+        self.developer = developer
         self.model = model
         self.base_url = base_url
         self.m1_mode = m1_mode
@@ -219,15 +230,23 @@ class LocalTaskService:
                               error=f"recover_finish_failed: {type(exc).__name__}: {exc}",
                               finished_at=_now())
 
-    def submit(self, task: str, *, write: bool = False, dangerous: bool = False) -> dict:
+    def submit(self, task: str, *, mode: str = "task", write: bool = False,
+               dangerous: bool = False) -> dict:
         text = str(task or "").strip()
         if not text:
             raise ValueError("task is required")
         if len(text) > MAX_TASK_CHARS:
             raise ValueError(f"task exceeds {MAX_TASK_CHARS} chars")
+        mode = str(mode or "task")
+        if mode not in ("task", "review", "develop"):
+            raise ValueError("mode must be task, review or develop")
+        if mode == "review":
+            write, dangerous = False, False
+        elif mode == "develop":
+            write, dangerous = True, False
         task_id = f"task-{uuid.uuid4().hex[:12]}"
         record = {
-            "id": task_id, "task": text, "write": bool(write),
+            "id": task_id, "task": text, "mode": mode, "write": bool(write),
             "dangerous": bool(dangerous), "status": "queued",
             "created_at": _now(), "started_at": None, "finished_at": None,
             "run_id": None, "result": None, "error": None,
@@ -248,12 +267,28 @@ class LocalTaskService:
                     with self._lock:
                         self.store.update(task_id, run_id=run_id)
 
-                result = self.runner(
-                    task=record["task"], model=self.model, base_url=self.base_url,
-                    m1_mode=self.m1_mode, write=record["write"],
-                    dangerous=record["dangerous"], max_turns=self.max_turns,
-                    client=self.client, on_run=persist_run,
-                )
+                if record["mode"] == "review":
+                    report = self.reviewer(root=config.ROOT, run_tests=True)
+                    result = {
+                        "status": "succeeded" if report.ok else "failed",
+                        "mode": "review",
+                        "content": report.summary,
+                        "review": report.to_dict(),
+                    }
+                elif record["mode"] == "develop":
+                    result = self.developer(
+                        requirement=record["task"], model=self.model,
+                        base_url=self.base_url, m1_mode=self.m1_mode,
+                        max_turns=max(12, self.max_turns), client=self.client,
+                        on_run=persist_run,
+                    )
+                else:
+                    result = self.runner(
+                        task=record["task"], model=self.model, base_url=self.base_url,
+                        m1_mode=self.m1_mode, write=record["write"],
+                        dangerous=record["dangerous"], max_turns=self.max_turns,
+                        client=self.client, on_run=persist_run,
+                    )
                 self._save_result(task_id, result)
             except Exception as exc:  # noqa: BLE001 - 单任务失败不能拖垮服务
                 with self._lock:
@@ -424,6 +459,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/tasks":
                 record = self.service.submit(
                     str(body.get("task") or ""),
+                    mode=str(body.get("mode") or "task"),
                     write=bool(body.get("write", False)),
                     dangerous=bool(body.get("dangerous", False)),
                 )

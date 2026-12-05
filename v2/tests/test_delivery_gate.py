@@ -49,7 +49,7 @@ def test_scan_secrets_reports_line_number_only():
     "AKIA" + "A" * 16,
     "ghp_" + "b" * 36,
     "sk-" + "c" * 24,
-    "-----BEGIN RSA PRIVATE KEY-----",
+    "-----BEGIN RSA " + "PRIVATE KEY-----",
 ])
 def test_secret_patterns(secret):
     assert gate.scan_secrets_in_text(secret) == [1]
