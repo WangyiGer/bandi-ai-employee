@@ -48,7 +48,7 @@ class DeepSeekProvider:
         self.api_key = api_key or os.environ.get("DEEPSEEK_API_KEY", "")
         self.base_url = (base_url or os.environ.get("DEEPSEEK_BASE_URL")
                          or "https://api.deepseek.com").rstrip("/")
-        self.model = model or os.environ.get("DEEPSEEK_MODEL") or "deepseek-chat"
+        self.model = model or os.environ.get("DEEPSEEK_MODEL") or "deepseek-flash"
         self.timeout = timeout or float(os.environ.get("BANDI_MODEL_TIMEOUT_SEC", "60"))
         self.input_cost = int(input_cost_per_1k_micro_usd)
         self.output_cost = int(output_cost_per_1k_micro_usd)
