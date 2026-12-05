@@ -3,7 +3,7 @@ from __future__ import annotations
 from bandi.m1client import StubM1Client
 from bandi.worker.loop import AgentConfig
 from bandi.worker.providers.base import ProviderResponse, ToolCall, Usage
-from bandi.worker.runner import run_agent_task
+from bandi.worker.runner import M1ToolGate, run_agent_task
 from bandi.worker.tools.executor import ToolResult
 
 
@@ -51,3 +51,20 @@ def test_agent_task_dangerous_waits_for_approval():
                             run_id=run_id, task_text="删 x")
     assert result.reason_kind == "approval_required"
     assert result.pending["approval_id"].startswith("apv-")
+
+
+def test_gate_only_sends_approval_for_the_approved_tool():
+    class RecordingClient:
+        def __init__(self):
+            self.calls = []
+
+        def tool_call(self, run_id, tool, args, approval_id=None):
+            self.calls.append((tool, approval_id))
+            return {"decision": "allowed", "attempt_no": 1}
+
+    client = RecordingClient()
+    gate = M1ToolGate(client, "run-1", approval_id="apv-1",
+                      approval_tool="fs.delete")
+    gate("fs.delete", {"path": "x"})
+    gate("fs.read", {"path": "x"})
+    assert client.calls == [("fs.delete", "apv-1"), ("fs.read", None)]

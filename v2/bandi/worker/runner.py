@@ -10,14 +10,20 @@ from .tools.executor import ToolExecutor
 
 
 class M1ToolGate:
-    def __init__(self, client, run_id: str, approval_id: str | None = None):
+    def __init__(self, client, run_id: str, approval_id: str | None = None,
+                 approval_tool: str | None = None):
         self.client = client
         self.run_id = run_id
         self.approval_id = approval_id
+        self.approval_tool = approval_tool
 
     def __call__(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        # 审批只绑定被批准的那个工具；审批后的后续读操作不能继续携带它。
+        approval = (self.approval_id
+                    if self.approval_id and (self.approval_tool is None or tool == self.approval_tool)
+                    else None)
         return self.client.tool_call(self.run_id, tool, args,
-                                     approval_id=self.approval_id)
+                                     approval_id=approval)
 
     def ack(self, tool: str, attempt_no: int, receipt: dict[str, Any]) -> None:
         self.client.ack_tool(self.run_id, attempt_no, receipt)

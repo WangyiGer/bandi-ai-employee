@@ -139,7 +139,8 @@ def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b
     allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
     completed = False
     try:
-        gate = M1ToolGate(client, run_id, approval_id=pending.get("approval_id"))
+        gate = M1ToolGate(client, run_id, approval_id=pending.get("approval_id"),
+                          approval_tool=pending.get("tool"))
         loop = AgentLoop(
             provider or OllamaProvider(model=model, base_url=base_url),
             executor=_executor(),
