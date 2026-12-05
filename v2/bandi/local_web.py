@@ -140,7 +140,72 @@ class LocalTaskService:
         path = db_path if db_path is not None else config.VAR / "local_web" / "tasks.db"
         self.store = TaskStore(path)
         self.client = client or make_client(m1_mode)
-        self.store.mark_stale()
+        self.recovery = self._recover_interrupted()
+
+    def _recover_interrupted(self) -> dict:
+        """重启后只读 M1 状态；不自动重跑可能已经产生副作用的 run。"""
+        if self.m1_mode != "http":
+            self.store.mark_stale()
+            return {"mode": "stub", "count": 0, "items": []}
+        items: list[dict] = []
+        for summary in self.store.list():
+            if summary["status"] not in ("queued", "running"):
+                continue
+            task_id = summary["id"]
+            record = self.store.get(task_id)
+            run_id = record.get("run_id")
+            if not run_id:
+                self.store.update(task_id, status="error",
+                                  error="interrupted before run_id; manual review",
+                                  finished_at=_now())
+                items.append({"task_id": task_id, "result": "error_no_run"})
+                continue
+            try:
+                view = self.client.get_run(str(run_id))
+            except Exception as exc:  # noqa: BLE001 - 保留任务供人工处理
+                self.store.update(task_id, status="error",
+                                  error=f"m1_unreachable: {type(exc).__name__}: {exc}",
+                                  finished_at=_now())
+                items.append({"task_id": task_id, "result": "error_m1_unreachable"})
+                continue
+            run_status = str(view.get("status") or "")
+            if run_status in ("succeeded", "failed", "cancelled", "outcome_unknown", "degraded"):
+                self.store.update(task_id, status=run_status, error=None, finished_at=_now())
+                items.append({"task_id": task_id, "result": run_status})
+            elif run_status == "waiting_approval":
+                result = record.get("result") or {}
+                if result.get("pending"):
+                    self.store.update(task_id, status="waiting_approval",
+                                      error=None, finished_at=None)
+                    items.append({"task_id": task_id, "result": "waiting_approval"})
+                else:
+                    self.store.update(task_id, status="error",
+                                      error="waiting_approval missing pending state; manual review",
+                                      finished_at=_now())
+                    items.append({"task_id": task_id, "result": "error_missing_pending"})
+            elif run_status == "running":
+                # 进程已死，不能让 M1 一直占着预算。没有回执的尝试会被 M1 落为
+                # outcome_unknown；没有 issued 尝试则落 failed，均不自动重试。
+                try:
+                    closed = self.client.finish_run(
+                        str(run_id), f"recover-{task_id}-{uuid.uuid4().hex[:8]}",
+                        "failed", 0, [])
+                    final_status = str(closed.get("status") or "failed")
+                    self.store.update(task_id, status=final_status,
+                                      error=f"recovered_interrupted_run={final_status}",
+                                      finished_at=_now())
+                    items.append({"task_id": task_id, "result": final_status})
+                except Exception as exc:  # noqa: BLE001
+                    self.store.update(task_id, status="error",
+                                      error=f"recover_finish_failed: {type(exc).__name__}: {exc}",
+                                      finished_at=_now())
+                    items.append({"task_id": task_id, "result": "error_recover_finish"})
+            else:
+                self.store.update(task_id, status="error",
+                                  error=f"interrupted_run_status={run_status}; manual review",
+                                  finished_at=_now())
+                items.append({"task_id": task_id, "result": "error_interrupted"})
+        return {"mode": "http", "count": len(items), "items": items}
 
     def submit(self, task: str, *, write: bool = False, dangerous: bool = False) -> dict:
         text = str(task or "").strip()
@@ -167,11 +232,15 @@ class LocalTaskService:
                 record = self.store.get(task_id)
                 self.store.update(task_id, status="running", started_at=_now())
             try:
+                def persist_run(run_id: str) -> None:
+                    with self._lock:
+                        self.store.update(task_id, run_id=run_id)
+
                 result = self.runner(
                     task=record["task"], model=self.model, base_url=self.base_url,
                     m1_mode=self.m1_mode, write=record["write"],
                     dangerous=record["dangerous"], max_turns=self.max_turns,
-                    client=self.client,
+                    client=self.client, on_run=persist_run,
                 )
                 self._save_result(task_id, result)
             except Exception as exc:  # noqa: BLE001 - 单任务失败不能拖垮服务
@@ -248,7 +317,8 @@ class LocalTaskService:
 
     def health(self) -> dict:
         return {"status": "ok", "mode": "local", "model": self.model,
-                "m1_mode": self.m1_mode, "service": "bandi-local-web"}
+                "m1_mode": self.m1_mode, "service": "bandi-local-web",
+                "recovered": self.recovery.get("count", 0)}
 
     def close(self) -> None:
         self.store.close()

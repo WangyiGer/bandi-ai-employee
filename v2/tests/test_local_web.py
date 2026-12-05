@@ -5,7 +5,7 @@ import threading
 import time
 import urllib.request
 
-from bandi.local_web import LocalTaskService, make_server
+from bandi.local_web import LocalTaskService, TaskStore, make_server
 
 
 def fake_runner(**kwargs):
@@ -31,6 +31,23 @@ class FakeClient:
     def resolve_approval(self, run_id, approval_id, decision, operator, key):
         self.calls.append((run_id, approval_id, decision, operator))
         return {"run_status": "running"}
+
+
+class RecoveryClient(FakeClient):
+    def __init__(self, status, finish_status="failed"):
+        super().__init__()
+        self.status = status
+        self.finish_status = finish_status
+        self.run_id = None
+        self.finished = None
+
+    def get_run(self, run_id):
+        self.run_id = run_id
+        return {"run_id": run_id, "status": self.status}
+
+    def finish_run(self, run_id, idempotency_key, outcome, charge_micro_usd, attempts):
+        self.finished = (run_id, outcome, charge_micro_usd, attempts)
+        return {"run_id": run_id, "status": self.finish_status}
 
 
 def wait_done(service, task_id, timeout=3.0):
@@ -141,3 +158,66 @@ def test_task_history_survives_restart(tmp_path):
         assert second.list()[0]["id"] == record["id"]
     finally:
         second.close()
+
+
+def _interrupted_record(task_id="task-recover"):
+    return {
+        "id": task_id, "task": "恢复测试", "write": False, "dangerous": True,
+        "status": "running", "created_at": "2026-12-05T22:00:00+08:00",
+        "started_at": "2026-12-05T22:00:01+08:00", "finished_at": None,
+        "run_id": "run-recover", "result": {"pending": {"approval_id": "apv-1"}},
+        "error": None,
+    }
+
+
+def test_http_recovery_preserves_waiting_approval(tmp_path):
+    path = tmp_path / "tasks.db"
+    store = TaskStore(path)
+    store.create(_interrupted_record())
+    store.close()
+
+    client = RecoveryClient("waiting_approval")
+    service = LocalTaskService(runner=fake_runner, db_path=path,
+                               m1_mode="http", client=client)
+    try:
+        restored = service.get("task-recover")
+        assert restored["status"] == "waiting_approval"
+        assert restored["result"]["pending"]["approval_id"] == "apv-1"
+        assert client.run_id == "run-recover"
+    finally:
+        service.close()
+
+
+def test_http_recovery_closes_unfinished_run(tmp_path):
+    path = tmp_path / "tasks.db"
+    store = TaskStore(path)
+    store.create(_interrupted_record())
+    store.close()
+
+    client = RecoveryClient("running", finish_status="outcome_unknown")
+    service = LocalTaskService(runner=fake_runner, db_path=path,
+                               m1_mode="http", client=client)
+    try:
+        restored = service.get("task-recover")
+        assert restored["status"] == "outcome_unknown"
+        assert "recovered_interrupted_run=outcome_unknown" in restored["error"]
+        assert client.finished == ("run-recover", "failed", 0, [])
+    finally:
+        service.close()
+
+
+def test_runner_receives_run_created_callback(tmp_path):
+    seen = []
+
+    def runner(**kwargs):
+        kwargs["on_run"]("run-early")
+        return {"status": "succeeded", "run_id": "run-early"}
+
+    service = LocalTaskService(runner=runner, db_path=tmp_path / "tasks.db")
+    try:
+        record = service.submit("早期 run_id")
+        done = wait_done(service, record["id"])
+        assert done["run_id"] == "run-early"
+        assert done["status"] == "succeeded"
+    finally:
+        service.close()

@@ -70,7 +70,7 @@ def run_task(*, task: str, model: str = "qwen3:4b",
              base_url: str = "http://127.0.0.1:11434/v1",
              m1_mode: str = config.M1_MODE, write: bool = False,
              max_turns: int = 6, budget: int = config.DEFAULT_BUDGET_MICRO_USD,
-             client=None, dangerous: bool = False) -> dict:
+             client=None, dangerous: bool = False, on_run=None) -> dict:
     config.ensure_dirs()
     client = client or _client(m1_mode)
     suffix = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}"
@@ -82,6 +82,8 @@ def run_task(*, task: str, model: str = "qwen3:4b",
         budget_micro_usd=budget,
     )
     run_id = str(run["run_id"])
+    if on_run is not None:
+        on_run(run_id)
     client.start_run(run_id, f"start-{run_id}", reserve_micro_usd=budget)
 
     allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
