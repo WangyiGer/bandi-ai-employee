@@ -47,8 +47,8 @@
 | Java JUnit | 77 tests, 0 failures, 0 errors |
 | Python pytest | 179 passed |
 | policy | 5/5 |
-| runtime | 4/4（M3 改动前；最新提交复跑后回填） |
-| delivery gate | 最新提交复跑后回填 |
+| runtime | 4/4 |
+| delivery gate | 8/8 pass，HEAD `71b01e74f47c` |
 
 ## 花费
 
