@@ -53,9 +53,13 @@ class ApprovalTest {
     }
 
     private Map<String, Object> dangerousCall(String runId) {
+        return dangerousCallWith(runId, "old.log");
+    }
+
+    private Map<String, Object> dangerousCallWith(String runId, String path) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("tool", "fs.delete");
-        body.put("args", Map.of("path", "old.log"));
+        body.put("args", Map.of("path", path));
         return tools.request(runId, body);
     }
 
@@ -85,6 +89,95 @@ class ApprovalTest {
         String first = String.valueOf(dangerousCall(runId).get("approval_id"));
         String second = String.valueOf(dangerousCall(runId).get("approval_id"));
         assertEquals(first, second);
+    }
+
+    @Test
+    void differentArgsCannotReusePendingApproval() {
+        String runId = startedRun("0010");
+        dangerousCallWith(runId, "old.log");
+        ApiException error = assertThrows(ApiException.class,
+                () -> dangerousCallWith(runId, "other.log"));
+        assertEquals(409, error.status());
+        assertEquals("approval_scope_mismatch", error.code());
+    }
+
+    @Test
+    void approvalIsBoundToExactArgs() {
+        String runId = startedRun("0011");
+        String approvalId = String.valueOf(dangerousCallWith(runId, "old.log").get("approval_id"));
+        approvals.resolve(runId, resolveBody(approvalId, "approved", "approval-args-0001"));
+
+        Map<String, Object> changed = new LinkedHashMap<>();
+        changed.put("tool", "fs.delete");
+        changed.put("args", Map.of("path", "other.log"));
+        changed.put("approval_id", approvalId);
+        ApiException error = assertThrows(ApiException.class, () -> tools.request(runId, changed));
+        assertEquals(409, error.status());
+        assertEquals("approval_args_mismatch", error.code());
+
+        Map<String, Object> same = new LinkedHashMap<>();
+        same.put("tool", "fs.delete");
+        same.put("args", Map.of("path", "old.log"));
+        same.put("approval_id", approvalId);
+        assertEquals("allowed", tools.request(runId, same).get("decision"));
+    }
+
+    @Test
+    void approvalIsBoundToTool() {
+        String runId = startedRun("0012");
+        String approvalId = String.valueOf(dangerousCall(runId).get("approval_id"));
+        approvals.resolve(runId, resolveBody(approvalId, "approved", "approval-tool-0001"));
+
+        Map<String, Object> changed = new LinkedHashMap<>();
+        changed.put("tool", "shell.exec");
+        changed.put("args", Map.of("path", "old.log"));
+        changed.put("approval_id", approvalId);
+        ApiException error = assertThrows(ApiException.class, () -> tools.request(runId, changed));
+        assertEquals(409, error.status());
+        assertEquals("approval_tool_mismatch", error.code());
+    }
+
+    @Test
+    void legacyApprovalWithoutDigestFailsClosed() {
+        String runId = startedRun("0014");
+        String approvalId = String.valueOf(dangerousCall(runId).get("approval_id"));
+        approvals.resolve(runId, resolveBody(approvalId, "approved", "approval-legacy-0001"));
+        try (var statement = db.connection().createStatement()) {
+            statement.executeUpdate("UPDATE approvals SET args_digest = NULL WHERE approval_id = '" + approvalId + "'");
+        } catch (Exception exc) {
+            throw new IllegalStateException("clear args digest failed", exc);
+        }
+
+        Map<String, Object> retry = new LinkedHashMap<>();
+        retry.put("tool", "fs.delete");
+        retry.put("args", Map.of("path", "old.log"));
+        retry.put("approval_id", approvalId);
+        ApiException error = assertThrows(ApiException.class, () -> tools.request(runId, retry));
+        assertEquals(409, error.status());
+        assertEquals("approval_unbound", error.code());
+    }
+
+    @Test
+    void expiredApprovalCancelsRunAndReleasesBudget() {
+        ApprovalService expiring = new ApprovalService(db, contracts, 0);
+        ToolPolicy expiringTools = new ToolPolicy(db, contracts, expiring);
+        String runId = startedRun("0013");
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("tool", "fs.delete");
+        body.put("args", Map.of("path", "old.log"));
+        String approvalId = String.valueOf(expiringTools.request(runId, body).get("approval_id"));
+
+        expiring.sweepExpired();
+        Map<String, Object> after = runs.get(runId);
+        assertEquals("cancelled", after.get("status"));
+        assertEquals(0L, ((Map<?, ?>) after.get("budget")).get("reserved"));
+        assertEquals("expired", expiring.get(db.connection(), approvalId).orElseThrow().get("decision"));
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> expiring.resolve(runId, resolveBody(approvalId, "approved", "approval-expired-0001")));
+        assertEquals(409, error.status());
+        assertEquals("approval_expired", error.code());
     }
 
     @Test

@@ -47,8 +47,33 @@ public final class ToolPolicy {
                 if (!runId.equals(approval.get("run_id"))) {
                     throw new ApiException(409, "approval_run_mismatch", "approval does not belong to this run");
                 }
+                if ("expired".equals(approval.get("decision"))) {
+                    throw new ApiException(409, "approval_expired",
+                            "approval expired before a decision; run was cancelled");
+                }
+                if ("pending".equals(approval.get("decision"))
+                        && approval.get("expires_at") instanceof String expiresAt
+                        && expiresAt.compareTo(com.bandi.m1.util.Time.nowFixed()) <= 0) {
+                    throw new ApiException(409, "approval_expired",
+                            "approval expired before a decision; wait for M1 to sweep it");
+                }
                 if (!"approved".equals(approval.get("decision"))) {
                     throw new ApiException(403, "approval_not_granted", "approval is not approved");
+                }
+                if (!tool.equals(approval.get("tool_name"))) {
+                    throw new ApiException(409, "approval_tool_mismatch",
+                            "approval was granted for a different tool",
+                            Map.of("approved_tool", approval.get("tool_name"), "requested_tool", tool));
+                }
+                String approvedDigest = approval.get("args_digest") instanceof String text ? text : null;
+                if (approvedDigest == null) {
+                    throw new ApiException(409, "approval_unbound",
+                            "approval has no args digest (legacy approval); request a new approval");
+                }
+                if (!approvedDigest.equals(argsDigest)) {
+                    throw new ApiException(409, "approval_args_mismatch",
+                            "approval was granted for different args",
+                            Map.of("approved_args_digest", approvedDigest, "requested_args_digest", argsDigest));
                 }
                 if (!"running".equals(run.status())) {
                     throw new ApiException(409, "illegal_transition", "run is not running: " + run.status());
@@ -69,13 +94,8 @@ public final class ToolPolicy {
                 if ("waiting_approval".equals(run.status())) {
                     Optional<Map<String, Object>> pending = approvals.findPending(connection, runId);
                     if (pending.isPresent()) {
-                        Map<String, Object> response = new LinkedHashMap<>();
-                        response.put("decision", "approval_required");
-                        response.put("run_id", runId);
-                        response.put("tool", tool);
-                        response.put("approval_id", pending.get().get("approval_id"));
-                        response.put("run_status", "waiting_approval");
-                        return response;
+                        requirePendingScope(pending.get(), tool, argsDigest);
+                        return approvalRequired(runId, tool, pending.get());
                     }
                 }
                 throw new ApiException(409, "illegal_transition", "run is not running: " + run.status());
@@ -89,15 +109,10 @@ public final class ToolPolicy {
             if ("approval_required".equals(verdict)) {
                 Optional<Map<String, Object>> pending = approvals.findPending(connection, runId);
                 if (pending.isPresent()) {
-                    Map<String, Object> response = new LinkedHashMap<>();
-                    response.put("decision", "approval_required");
-                    response.put("run_id", runId);
-                    response.put("tool", tool);
-                    response.put("approval_id", pending.get().get("approval_id"));
-                    response.put("run_status", "waiting_approval");
-                    return response;
+                    requirePendingScope(pending.get(), tool, argsDigest);
+                    return approvalRequired(runId, tool, pending.get());
                 }
-                String newApprovalId = approvals.create(connection, run, tool);
+                String newApprovalId = approvals.create(connection, run, tool, args);
                 Map<String, Object> response = new LinkedHashMap<>();
                 response.put("decision", "approval_required");
                 response.put("run_id", runId);
@@ -139,6 +154,32 @@ public final class ToolPolicy {
             response.put("status", "acked");
             return response;
         });
+    }
+
+    private static void requirePendingScope(Map<String, Object> pending, String tool, String argsDigest) {
+        String pendingTool = String.valueOf(pending.get("tool_name"));
+        String pendingDigest = pending.get("args_digest") instanceof String text ? text : null;
+        if (!tool.equals(pendingTool) || pendingDigest == null || !pendingDigest.equals(argsDigest)) {
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("pending_tool", pendingTool);
+            detail.put("requested_tool", tool);
+            if (pendingDigest != null) {
+                detail.put("pending_args_digest", pendingDigest);
+                detail.put("requested_args_digest", argsDigest);
+            }
+            throw new ApiException(409, "approval_scope_mismatch",
+                    "a different tool/args is already waiting for approval; finish that decision first", detail);
+        }
+    }
+
+    private static Map<String, Object> approvalRequired(String runId, String tool, Map<String, Object> pending) {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("decision", "approval_required");
+        response.put("run_id", runId);
+        response.put("tool", tool);
+        response.put("approval_id", pending.get("approval_id"));
+        response.put("run_status", "waiting_approval");
+        return response;
     }
 
     private void auditIssued(Connection connection, String runId, String tool, int attemptNo,

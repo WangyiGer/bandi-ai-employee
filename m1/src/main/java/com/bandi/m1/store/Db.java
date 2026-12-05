@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
@@ -104,10 +105,16 @@ public final class Db implements AutoCloseable {
                       decision TEXT NOT NULL,
                       card_msg_id TEXT,
                       operator TEXT,
+                      args_json TEXT,
+                      args_digest TEXT,
+                      expires_at TEXT,
                       created_at TEXT NOT NULL,
                       updated_at TEXT NOT NULL
                     )
                     """);
+            ensureColumn(statement, "approvals", "args_json", "TEXT");
+            ensureColumn(statement, "approvals", "args_digest", "TEXT");
+            ensureColumn(statement, "approvals", "expires_at", "TEXT");
             statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS idem (
                       scope TEXT NOT NULL,
@@ -120,6 +127,23 @@ public final class Db implements AutoCloseable {
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status)");
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_side_effects_status ON side_effects(run_id, attempt_status)");
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_approvals_run ON approvals(run_id, decision)");
+        }
+    }
+
+    /** 兼容已有库：只加列，不改旧数据；旧审批缺少参数摘要时会在消费侧失败关闭。 */
+    private void ensureColumn(Statement statement, String table, String column, String definition)
+            throws SQLException {
+        boolean exists = false;
+        try (ResultSet rows = statement.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (rows.next()) {
+                if (column.equals(rows.getString("name"))) {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+        if (!exists) {
+            statement.executeUpdate("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
         }
     }
 

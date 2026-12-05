@@ -143,6 +143,9 @@
     .approval-box { display: flex; align-items: center; justify-content: space-between; gap: 14px; border: 1px solid rgba(212,175,55,.35); background: rgba(212,175,55,.06); border-radius: 10px; padding: 12px; }
     .approval-text { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
     .approval-text b { color: var(--gold-2); font-size: 13px; }
+    .approval-args { margin: 2px 0 0; padding: 6px 8px; max-width: 620px; max-height: 120px; overflow: auto;
+      color: var(--text); font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-all;
+      background: rgba(0,0,0,.18); border: 1px solid var(--line); border-radius: 6px; }
     .approval-actions { display: flex; gap: 8px; flex-shrink: 0; }
     .approval-actions button { padding: 8px 12px; box-shadow: none; }
     .approval-actions button.reject { background: transparent; color: var(--red); border: 1px solid rgba(255,123,123,.4); }
@@ -263,8 +266,9 @@
       if (task.error) parts.push(`<div class="section-label">错误</div><div class="error">${esc(task.error)}</div>`);
       if (task.status === "waiting_approval") {
         const pending = result.pending || {};
+        const pendingArgs = JSON.stringify(pending.args || {}, null, 2);
         parts.push(`<div class="section-label">审批</div>`);
-        parts.push(`<div class="approval-box"><div class="approval-text"><b>${esc(pending.tool || "危险工具")}</b><span>等待审批后才会执行；拒绝则不会产生副作用。</span></div><div class="approval-actions"><button type="button" class="approve" data-decision="approved"><span>通过</span></button><button type="button" class="reject" data-decision="rejected"><span>拒绝</span></button></div></div>`);
+        parts.push(`<div class="approval-box"><div class="approval-text"><b>${esc(pending.tool || "危险工具")}</b><span>审批绑定本次工具与参数，只放行一次；超时未处理会自动拒绝。</span><pre class="approval-args">${esc(pendingArgs)}</pre></div><div class="approval-actions"><button type="button" class="approve" data-decision="approved"><span>通过</span></button><button type="button" class="reject" data-decision="rejected"><span>拒绝</span></button></div></div>`);
       }
       if (content) parts.push(`<div class="section-label">结果</div><pre>${esc(content)}</pre>`);
       if (attempts.length) {

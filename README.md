@@ -25,7 +25,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   194 条 pytest
+│  ├─ tests/                   195 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -48,10 +48,10 @@ E:\Ai员工
 ### 3.2 跑测试
 
 ```powershell
-# Java：77 条 JUnit
+# Java：82 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：194 条 pytest
+# Python：195 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -196,7 +196,7 @@ python -m bandi.local_web --port 18888 --m1-mode http
 
 这些不是“漏做”，是为了在当前机器上可复现而做的显式取舍：
 
-1. **Java 17 替代 Java 21**：本机只有 JDK 17，`pom.xml` 用 `release 17`；Maven 构建与 77 条测试全绿。
+1. **Java 17 替代 Java 21**：本机只有 JDK 17，`pom.xml` 用 `release 17`；Maven 构建与 82 条测试全绿。
 2. **11 条合法边替代文档的 9 条**：否则 `degraded` 与 `outcome_unknown -> cancelled` 不可达。
 3. **`GET /runs` 故意 404**：不返回空列表，避免调用方把“没查到”当“没有任务”导致重复执行。
 4. **Tauri -> tkinter 只读控制台**：环境没有 Rust 工具链；保留“只读、无写入口”的语义。
@@ -209,8 +209,8 @@ python -m bandi.local_web --port 18888 --m1-mode http
 
 | 项 | 结果 |
 |---|---|
-| Java JUnit | 77 tests, 0 failures, 0 errors |
-| Python pytest | 194 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复与强杀恢复测试） |
+| Java JUnit | 82 tests, 0 failures, 0 errors |
+| Python pytest | 195 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复与强杀恢复测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
@@ -225,4 +225,5 @@ python -m bandi.local_web --port 18888 --m1-mode http
 - [环境与凭证清单](docs/05-环境与凭证清单.md)
 - [部署与运维 SOP](docs/06-部署与运维SOP.md)
 - [验收记录](docs/07-验收记录.md)
+- [GitHub 参考项目对照](docs/08-GitHub参考项目对照.md)
 - [回滚手册](docs/ROLLBACK.md)

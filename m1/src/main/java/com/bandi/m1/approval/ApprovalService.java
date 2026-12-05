@@ -3,7 +3,7 @@ package com.bandi.m1.approval;
 import com.bandi.m1.audit.AuditChain;
 import com.bandi.m1.budget.BudgetService;
 import com.bandi.m1.contract.Contracts;
-import com.bandi.m1.contract.Json;
+import com.bandi.m1.contract.JsonCanon;
 import com.bandi.m1.http.ApiException;
 import com.bandi.m1.run.Run;
 import com.bandi.m1.run.RunRepository;
@@ -17,37 +17,66 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 /** 人工审批：危险工具进入 waiting_approval，老板拍板后回写 M1；触达层不存 run 状态。 */
 public final class ApprovalService {
+    private static final long DEFAULT_TTL_SECONDS = 1800L;
+
     private final Db db;
     private final Contracts contracts;
+    private final long ttlSeconds;
 
     public ApprovalService(Db db, Contracts contracts) {
+        this(db, contracts, configuredTtlSeconds());
+    }
+
+    public ApprovalService(Db db, Contracts contracts, long ttlSeconds) {
         this.db = db;
         this.contracts = contracts;
+        this.ttlSeconds = Math.max(0L, ttlSeconds);
+    }
+
+    private static long configuredTtlSeconds() {
+        String raw = System.getenv("BANDI_APPROVAL_TTL_SECONDS");
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_TTL_SECONDS;
+        }
+        try {
+            return Math.max(0L, Long.parseLong(raw.trim()));
+        } catch (NumberFormatException ignored) {
+            return DEFAULT_TTL_SECONDS;
+        }
     }
 
     /** 在 ToolPolicy 的事务里调用：建审批单 + running -> waiting_approval + 审计。 */
-    public String create(Connection connection, Run run, String toolName) {
+    public String create(Connection connection, Run run, String toolName, Map<String, Object> args) {
         if (!contracts.isLegal("running", "waiting_approval")) {
             throw new IllegalStateException("contract missing running -> waiting_approval");
         }
+        Map<String, Object> normalizedArgs = args == null ? Map.of() : args;
+        String argsJson = JsonCanon.canonical(normalizedArgs);
+        String argsDigest = JsonCanon.sha256Hex(normalizedArgs);
         String approvalId = Ids.approvalId();
         String now = Time.now();
+        String expiresAt = Time.plusSeconds(ttlSeconds);
         try (PreparedStatement statement = connection.prepareStatement("""
                 INSERT INTO approvals (approval_id, run_id, tool_name, decision, card_msg_id, operator,
-                                       created_at, updated_at)
-                VALUES (?, ?, ?, 'pending', NULL, NULL, ?, ?)
+                                       args_json, args_digest, expires_at, created_at, updated_at)
+                VALUES (?, ?, ?, 'pending', NULL, NULL, ?, ?, ?, ?, ?)
                 """)) {
             statement.setString(1, approvalId);
             statement.setString(2, run.runId());
             statement.setString(3, toolName);
-            statement.setString(4, now);
-            statement.setString(5, now);
+            statement.setString(4, argsJson);
+            statement.setString(5, argsDigest);
+            statement.setString(6, expiresAt);
+            statement.setString(7, now);
+            statement.setString(8, now);
             statement.executeUpdate();
         } catch (SQLException exc) {
             throw new IllegalStateException("create approval failed", exc);
@@ -56,6 +85,8 @@ public final class ApprovalService {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("approval_id", approvalId);
         payload.put("tool", toolName);
+        payload.put("args_digest", argsDigest);
+        payload.put("expires_at", expiresAt);
         payload.put("from_status", run.status());
         payload.put("to_status", "waiting_approval");
         AuditChain.append(connection, run.runId(), "approval_requested", payload);
@@ -75,6 +106,7 @@ public final class ApprovalService {
             if (stored.isPresent()) {
                 return stored.get();
             }
+            sweepExpired(connection);
             Map<String, Object> approval = get(connection, approvalId)
                     .orElseThrow(() -> new ApiException(404, "approval_not_found", "approval not found"));
             if (!runId.equals(approval.get("run_id"))) {
@@ -83,6 +115,10 @@ public final class ApprovalService {
             Run run = RunRepository.findById(connection, runId)
                     .orElseThrow(() -> new ApiException(404, "run_not_found", "run not found"));
             String current = String.valueOf(approval.get("decision"));
+            if ("expired".equals(current)) {
+                throw new ApiException(409, "approval_expired",
+                        "approval expired before a decision; run was cancelled");
+            }
             if (!"pending".equals(current)) {
                 if (current.equals(decision)) {
                     Map<String, Object> response = responseFor(connection, run, decision);
@@ -137,8 +173,8 @@ public final class ApprovalService {
 
     public Optional<Map<String, Object>> get(Connection connection, String approvalId) {
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT approval_id, run_id, tool_name, decision, card_msg_id, operator, created_at, updated_at " +
-                        "FROM approvals WHERE approval_id = ?")) {
+                "SELECT approval_id, run_id, tool_name, decision, card_msg_id, operator, args_digest, expires_at, " +
+                        "created_at, updated_at FROM approvals WHERE approval_id = ?")) {
             statement.setString(1, approvalId);
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
@@ -151,6 +187,8 @@ public final class ApprovalService {
                 result.put("decision", rows.getString("decision"));
                 result.put("card_msg_id", rows.getString("card_msg_id"));
                 result.put("operator", rows.getString("operator"));
+                result.put("args_digest", rows.getString("args_digest"));
+                result.put("expires_at", rows.getString("expires_at"));
                 result.put("created_at", rows.getString("created_at"));
                 result.put("updated_at", rows.getString("updated_at"));
                 return Optional.of(result);
@@ -163,8 +201,10 @@ public final class ApprovalService {
     public Optional<Map<String, Object>> findPending(Connection connection, String runId) {
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT approval_id FROM approvals WHERE run_id = ? AND decision = 'pending' " +
+                        "AND (expires_at IS NULL OR expires_at > ?) " +
                         "ORDER BY created_at DESC LIMIT 1")) {
             statement.setString(1, runId);
+            statement.setString(2, Time.nowFixed());
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     return Optional.empty();
@@ -174,6 +214,74 @@ public final class ApprovalService {
         } catch (SQLException exc) {
             throw new IllegalStateException("find pending approval failed", exc);
         }
+    }
+
+    /** 由 HTTP 入口在每次请求前调用；过期未批视为拒绝，并把 run 收尾为 cancelled。 */
+    public void sweepExpired() {
+        db.tx(connection -> {
+            sweepExpired(connection);
+            return null;
+        });
+    }
+
+    private void sweepExpired(Connection connection) {
+        List<String> expired = new ArrayList<>();
+        String now = Time.nowFixed();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT approval_id FROM approvals WHERE decision = 'pending' " +
+                        "AND expires_at IS NOT NULL AND expires_at <= ?")) {
+            statement.setString(1, now);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    expired.add(rows.getString("approval_id"));
+                }
+            }
+        } catch (SQLException exc) {
+            throw new IllegalStateException("find expired approvals failed", exc);
+        }
+        for (String approvalId : expired) {
+            expireOne(connection, approvalId, now);
+        }
+    }
+
+    private void expireOne(Connection connection, String approvalId, String now) {
+        int updated;
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE approvals SET decision = 'expired', operator = 'system:timeout', updated_at = ? " +
+                        "WHERE approval_id = ? AND decision = 'pending'")) {
+            statement.setString(1, now);
+            statement.setString(2, approvalId);
+            updated = statement.executeUpdate();
+        } catch (SQLException exc) {
+            throw new IllegalStateException("expire approval failed", exc);
+        }
+        if (updated == 0) {
+            return;
+        }
+        Optional<Map<String, Object>> approval = get(connection, approvalId);
+        if (approval.isEmpty()) {
+            return;
+        }
+        String runId = String.valueOf(approval.get().get("run_id"));
+        Optional<Run> stored = RunRepository.findById(connection, runId);
+        if (stored.isEmpty()) {
+            return;
+        }
+        Run run = stored.get();
+        String toStatus = run.status();
+        if ("waiting_approval".equals(run.status()) && contracts.isLegal("waiting_approval", "cancelled")) {
+            RunRepository.updateStatus(connection, runId, "cancelled", now);
+            BudgetService.release(connection, run, "approval-expired:" + approvalId);
+            toStatus = "cancelled";
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("approval_id", approvalId);
+        payload.put("tool", approval.get().get("tool_name"));
+        payload.put("expires_at", approval.get().get("expires_at"));
+        payload.put("from_status", run.status());
+        payload.put("to_status", toStatus);
+        payload.put("reason", "approval_timeout");
+        AuditChain.append(connection, runId, "approval_expired", payload);
     }
 
     private static String requireText(Map<String, Object> body, String key, String label) {

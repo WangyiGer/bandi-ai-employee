@@ -6,6 +6,7 @@ import time
 import urllib.request
 
 from bandi.local_web import LocalTaskService, TaskStore, make_server
+from bandi.errors import ConflictError
 
 
 def fake_runner(**kwargs):
@@ -31,6 +32,12 @@ class FakeClient:
     def resolve_approval(self, run_id, approval_id, decision, operator, key):
         self.calls.append((run_id, approval_id, decision, operator))
         return {"run_status": "running"}
+
+
+class ExpiredClient(FakeClient):
+    def resolve_approval(self, run_id, approval_id, decision, operator, key):
+        raise ConflictError("approval expired before a decision", status=409,
+                            code="approval_expired")
 
 
 class RecoveryClient(FakeClient):
@@ -156,6 +163,21 @@ def test_rejecting_approval_cancels_task(tmp_path):
         assert rejected["status"] == "cancelled"
         assert rejected["result"]["status"] == "cancelled"
         assert client.calls[0][2] == "denied"
+    finally:
+        service.close()
+
+
+def test_expired_approval_marks_task_cancelled(tmp_path):
+    client = ExpiredClient()
+    service = LocalTaskService(runner=fake_waiting, resumer=fake_resume,
+                               db_path=tmp_path / "tasks.db", client=client)
+    try:
+        record = service.submit("删旧日志", write=True, dangerous=True)
+        wait_done(service, record["id"])
+        expired = service.approve(record["id"], "approved")
+        assert expired["status"] == "cancelled"
+        assert "超时" in (expired.get("error") or "")
+        assert expired["result"]["status"] == "cancelled"
     finally:
         service.close()
 

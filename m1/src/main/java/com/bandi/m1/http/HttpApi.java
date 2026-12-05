@@ -63,6 +63,7 @@ public final class HttpApi {
             String method = exchange.getRequestMethod();
             String path = exchange.getRequestURI().getPath();
             Map<String, Object> body = readBody(exchange);
+            approvals.sweepExpired();
             Route route = route(method, path, body);
             send(exchange, route.status, route.body);
         } catch (ApiException exc) {

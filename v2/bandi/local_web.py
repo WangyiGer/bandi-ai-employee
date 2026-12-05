@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config
-from .errors import M1InteractionError
+from .errors import ConflictError, M1InteractionError
 from .local_agent import resume_task, run_task
 from .m1client import make_client
 from .worker.providers.ollama import probe_model
@@ -307,7 +307,17 @@ class LocalTaskService:
                 raise ValueError("task is missing run_id/approval_id")
             key = f"local-approval-{task_id}-{uuid.uuid4().hex[:8]}"
             m1_decision = "approved" if decision == "approved" else "denied"
-            self.client.resolve_approval(run_id, approval_id, m1_decision, operator, key)
+            try:
+                self.client.resolve_approval(run_id, approval_id, m1_decision, operator, key)
+            except ConflictError as exc:
+                if exc.code != "approval_expired":
+                    raise
+                result["status"] = "cancelled"
+                result["error"] = "审批超时，M1 已取消；危险工具未执行"
+                self.store.update(task_id, status="cancelled",
+                                  result_json=json.dumps(result, ensure_ascii=False),
+                                  error="审批超时，任务已取消", finished_at=_now())
+                return self.get(task_id)
             if decision == "rejected":
                 result["status"] = "cancelled"
                 self.store.update(task_id, status="cancelled",
