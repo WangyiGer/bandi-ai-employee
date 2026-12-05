@@ -39,6 +39,8 @@ SELFDEV_SYSTEM_PROMPT = """你是班底（Bandi）的自开发工程师，在隔
 6. 完成后用简洁中文说明：改了哪些文件、为什么改、测试命令与结果、还有什么风险。
 7. 如果需求无法在现有边界内完成，直接说明阻塞点，不要假装完成。
 8. 必须实际调用 fs.write 写入文件；只在回复里贴代码、或声称“已修改”但没有工具写入，视为未完成。
+9. 需要读取或写入文件时，必须发起真实的 tool_calls；不要把 {"tool_calls": ...} 写在回答正文里，也不要等待用户提供文件内容。
+10. 工具调用是你自己的动作；项目文件就在当前工作区，先自己调用 fs.list/fs.read 查看。
 """
 
 
@@ -110,7 +112,8 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
         prompt = (
             f"需求：{text}\n\n"
             f"工作区：{worktree}\n"
-            "请先查看项目结构、README、相关代码和测试，再改代码。"
+            "请先自己调用 fs.list/fs.read 查看项目结构、README、相关代码和测试，再改代码；"
+            "不要要求用户提供文件内容，也不要把 tool_calls 写成正文。"
             "必须调用 fs.write 实际写入文件；只描述改动不算完成。"
             "改完运行相关测试，并说明改动与风险。不要提交、不要改主工作区。"
         )
@@ -142,7 +145,10 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
         error_text = result.error
         if result.outcome == "succeeded" and not changes.changed_files:
             final_outcome = "degraded"
-            error_text = "agent produced no file changes"
+            if result.attempts:
+                error_text = "agent produced no file changes"
+            else:
+                error_text = "agent produced no file changes; no tool calls were made"
         elif result.outcome == "succeeded" and report.ok:
             final_outcome = "succeeded"
         elif result.outcome == "succeeded":
