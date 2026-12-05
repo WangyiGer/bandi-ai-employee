@@ -14,8 +14,6 @@ import json
 import sqlite3
 import threading
 import time
-import urllib.error
-import urllib.request
 import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +23,7 @@ from . import config
 from .errors import M1InteractionError
 from .local_agent import resume_task, run_task
 from .m1client import make_client
+from .worker.providers.ollama import probe_model
 
 WEB_ROOT = Path(__file__).with_name("web")
 MAX_TASK_CHARS = 4000
@@ -334,16 +333,7 @@ class LocalTaskService:
         timestamp, cached = self._dependency_cache
         if cached and now - timestamp < 3:
             return cached
-        model_ready = False
-        model_error = ""
-        try:
-            request = urllib.request.Request(
-                self.base_url.rstrip("/") + "/models",
-                headers={"Accept": "application/json"})
-            with urllib.request.urlopen(request, timeout=2) as response:
-                model_ready = 200 <= int(getattr(response, "status", 0)) < 300
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            model_error = f"{type(exc).__name__}: {exc}"
+        model_ready, model_error = probe_model(self.base_url, timeout=2)
         m1_ready = None
         m1_error = ""
         if self.m1_mode == "http":

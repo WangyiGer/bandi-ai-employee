@@ -33,6 +33,12 @@
 - 用 M1 `create_run` 创建但未 `start` 的 run，插入 running 任务后重启 Web。
 - 恢复逻辑先 `start(reserve=0)` 再 `finish(failed)`；任务 `failed`，M1 run `failed`，预算 `500000/0/0`。
 
+## 花费
+
+- 模型：本机 Ollama `qwen3:4b`，无云 API 费用；20 单回费用量按 0 micro-USD 记录。
+- M1：每单预算上限 500000 micro-USD；审批拒绝与恢复场景均释放预留，实际 `spent=0`。
+- 外部服务：飞书/DeepSeek 未调用，无外部计费。
+
 ## 测试
 
 | 项 | 结果 |
@@ -43,6 +49,7 @@
 | outcome_unknown | 任务/M1 均 `outcome_unknown`，预算释放 |
 | created 收尾 | `failed`，预算释放 |
 | 20 单混合回归 | 20/20 通过（5 读 + 5 写 + 5 审批通过 + 5 拒绝，真实 `qwen3:4b` + M1 HTTP，约 656 秒） |
+| runtime/policy | 4/4、5/5（2026-12-06 复跑） |
 | 八步门禁 | 8/8 pass（见 `var/delivery/latest.json`） |
 
 ## 已知限制

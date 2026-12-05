@@ -6,7 +6,22 @@
 
 from __future__ import annotations
 
+import urllib.error
+import urllib.request
+
 from .deepseek import DeepSeekProvider
+
+
+def probe_model(base_url: str, timeout: float = 2.0) -> tuple[bool, str]:
+    """探测 Ollama 的 OpenAI 兼容 /models；网络访问只留在 provider 层。"""
+    try:
+        request = urllib.request.Request(
+            base_url.rstrip("/") + "/models",
+            headers={"Accept": "application/json"})
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return 200 <= int(getattr(response, "status", 0)) < 300, ""
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return False, f"{type(exc).__name__}: {exc}"
 
 
 class OllamaProvider(DeepSeekProvider):
