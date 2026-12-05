@@ -26,7 +26,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   207 条 pytest
+│  ├─ tests/                   208 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -52,7 +52,7 @@ E:\Ai员工
 # Java：82 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：207 条 pytest
+# Python：208 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -238,7 +238,7 @@ python -m bandi.selfdev develop `
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 82 tests, 0 failures, 0 errors |
-| Python pytest | 207 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复、强杀恢复、自查与自开发测试） |
+| Python pytest | 208 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复、强杀恢复、自查与自开发测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
@@ -256,4 +256,5 @@ python -m bandi.selfdev develop `
 - [GitHub 参考项目对照](docs/08-GitHub参考项目对照.md)
 - [自查与自开发](docs/09-自查与自开发.md)
 - [回滚手册](docs/ROLLBACK.md)
+
 
