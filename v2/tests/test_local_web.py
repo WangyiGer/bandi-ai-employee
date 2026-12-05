@@ -144,6 +144,26 @@ def test_health_reports_unreachable_model(tmp_path):
         service.close()
 
 
+class FailingProbeProvider:
+    def probe(self, timeout):
+        return False, "model probe HTTP 401: invalid key"
+
+
+def test_health_reports_provider_probe_failure(tmp_path):
+    service = LocalTaskService(
+        runner=fake_runner, db_path=tmp_path / "tasks.db",
+        provider=FailingProbeProvider(), provider_name="openai",
+    )
+    try:
+        health = service.health()
+        assert health["status"] == "degraded"
+        assert health["model_ready"] is False
+        assert health["provider"] == "openai"
+        assert "HTTP 401" in health["dependency_error"]
+    finally:
+        service.close()
+
+
 def test_review_mode_runs_reviewer_without_write(tmp_path):
     service = LocalTaskService(runner=fake_runner, reviewer=fake_reviewer,
                                db_path=tmp_path / "tasks.db")

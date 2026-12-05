@@ -40,3 +40,33 @@ def test_build_provider_openai_requires_key(monkeypatch):
 def test_build_provider_rejects_unknown_name():
     with pytest.raises(ValueError, match="unsupported provider"):
         build_provider("unknown", model="m", base_url="", timeout=10)
+
+
+def test_deepseek_probe_checks_models_endpoint():
+    calls = []
+
+    def http_get(url, headers, timeout):
+        calls.append((url, headers, timeout))
+        return {"data": [{"id": "test-model"}]}
+
+    provider = DeepSeekProvider(
+        api_key="sk-test", model="test-model", base_url="https://example.test/v1",
+        http_get=http_get,
+    )
+
+    assert provider.probe(2) == (True, "")
+    assert calls[0][0] == "https://example.test/v1/models"
+    assert calls[0][1]["Authorization"] == "Bearer sk-test"
+    assert calls[0][2] == 2
+
+
+def test_deepseek_probe_reports_http_error():
+    def http_get(url, headers, timeout):
+        raise ProviderError("model probe HTTP 401: invalid key", status=401)
+
+    provider = DeepSeekProvider(
+        api_key="sk-test", model="test-model", base_url="https://example.test",
+        http_get=http_get,
+    )
+
+    assert provider.probe() == (False, "model probe HTTP 401: invalid key")

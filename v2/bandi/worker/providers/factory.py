@@ -37,3 +37,15 @@ def build_provider(provider: str, *, model: str, base_url: str, timeout: float,
             timeout=timeout,
         )
     raise ValueError(f"unsupported provider: {provider}")
+
+
+def probe_provider(provider, timeout: float = 3.0) -> tuple[bool, str]:
+    """尽量做真实探测；没有 probe 的 provider 视为已构造、未知但可用。"""
+    probe = getattr(provider, "probe", None)
+    if not callable(probe):
+        return True, ""
+    try:
+        ready, error = probe(timeout)
+        return bool(ready), str(error)
+    except Exception as exc:  # noqa: BLE001 - 健康检查不能抛出
+        return False, f"{type(exc).__name__}: {exc}"

@@ -15,40 +15,51 @@ from ... import config
 from .base import ProviderError, ProviderResponse, ToolCall, Usage
 
 HttpPost = Callable[[str, dict[str, str], dict[str, Any], float], dict[str, Any]]
+HttpGet = Callable[[str, dict[str, str], float], dict[str, Any]]
+
+
+def _read_json(request: urllib.request.Request, timeout: float, label: str) -> dict[str, Any]:
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read(4 * 1024 * 1024)
+    except urllib.error.HTTPError as exc:
+        body = exc.read(4096).decode("utf-8", "replace")
+        raise ProviderError(f"{label} HTTP {exc.code}: {body[:300]}", status=exc.code,
+                            retryable=exc.code in (429, 500, 502, 503, 504)) from exc
+    except urllib.error.URLError as exc:
+        raise ProviderError(f"{label} network error: {exc.reason}", retryable=True) from exc
+    except TimeoutError as exc:
+        raise ProviderError(f"{label} request timed out after {timeout:g}s",
+                            retryable=True) from exc
+    except OSError as exc:
+        raise ProviderError(f"{label} network error: {type(exc).__name__}: {exc}",
+                            retryable=True) from exc
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ProviderError(f"{label} returned invalid JSON") from exc
+    if not isinstance(value, dict):
+        raise ProviderError(f"{label} returned non-object JSON")
+    return value
 
 
 def _default_http_post(url: str, headers: dict[str, str], payload: dict[str, Any],
                        timeout: float) -> dict[str, Any]:
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(url, data=data, method="POST", headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read(4 * 1024 * 1024)
-    except urllib.error.HTTPError as exc:
-        body = exc.read(4096).decode("utf-8", "replace")
-        raise ProviderError(f"model HTTP {exc.code}: {body[:300]}", status=exc.code,
-                            retryable=exc.code in (429, 500, 502, 503, 504)) from exc
-    except urllib.error.URLError as exc:
-        raise ProviderError(f"model network error: {exc.reason}", retryable=True) from exc
-    except TimeoutError as exc:
-        raise ProviderError(f"model request timed out after {timeout:g}s",
-                            retryable=True) from exc
-    except OSError as exc:
-        raise ProviderError(f"model network error: {type(exc).__name__}: {exc}",
-                            retryable=True) from exc
-    try:
-        value = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ProviderError("model returned invalid JSON") from exc
-    if not isinstance(value, dict):
-        raise ProviderError("model returned non-object JSON")
-    return value
+    return _read_json(request, timeout, "model")
+
+
+def _default_http_get(url: str, headers: dict[str, str],
+                      timeout: float) -> dict[str, Any]:
+    request = urllib.request.Request(url, method="GET", headers=headers)
+    return _read_json(request, timeout, "model probe")
 
 
 class DeepSeekProvider:
     def __init__(self, api_key: str | None = None, *, base_url: str | None = None,
                  model: str | None = None, timeout: float | None = None,
-                 http_post: HttpPost | None = None,
+                 http_post: HttpPost | None = None, http_get: HttpGet | None = None,
                  input_cost_per_1k_micro_usd: int = 0,
                  output_cost_per_1k_micro_usd: int = 0):
         self.api_key = api_key or os.environ.get("DEEPSEEK_API_KEY", "")
@@ -59,6 +70,7 @@ class DeepSeekProvider:
         self.input_cost = int(input_cost_per_1k_micro_usd)
         self.output_cost = int(output_cost_per_1k_micro_usd)
         self._http_post = http_post or _default_http_post
+        self._http_get = http_get or _default_http_get
         if not self.api_key and http_post is None:
             raise ProviderError("DEEPSEEK_API_KEY is not configured")
 
@@ -68,6 +80,27 @@ class DeepSeekProvider:
         if self.base_url.endswith("/v1"):
             return self.base_url + "/chat/completions"
         return self.base_url + "/chat/completions"
+
+    def _models_endpoint(self) -> str:
+        base = self.base_url
+        if base.endswith("/chat/completions"):
+            base = base[:-len("/chat/completions")]
+        return base + "/models"
+
+    def probe(self, timeout: float | None = None) -> tuple[bool, str]:
+        """用 /models 做轻量健康探测；只验证端点和密钥，不消耗生成 token。"""
+        headers = {"Accept": "application/json",
+                   "Authorization": f"Bearer {self.api_key}"}
+        try:
+            value = self._http_get(self._models_endpoint(), headers, timeout or 3.0)
+        except ProviderError as exc:
+            return False, str(exc)
+        models = value.get("data")
+        if isinstance(models, list):
+            ids = {str(item.get("id")) for item in models if isinstance(item, dict)}
+            if ids and self.model not in ids:
+                return False, f"model {self.model} not listed by provider"
+        return True, ""
 
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
              **kwargs: Any) -> ProviderResponse:

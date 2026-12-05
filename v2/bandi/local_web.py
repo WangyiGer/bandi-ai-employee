@@ -26,7 +26,7 @@ from .m1client import make_client
 from .selfdev.agent import run_selfdev
 from .selfdev.review import review_repository
 from .worker.providers.base import ProviderError
-from .worker.providers.factory import build_provider
+from .worker.providers.factory import build_provider, probe_provider
 from .worker.providers.ollama import probe_model
 
 WEB_ROOT = Path(__file__).with_name("web")
@@ -399,10 +399,11 @@ class LocalTaskService:
         """短缓存探测模型与 M1；健康页不应在依赖掉线时仍显示 ok。"""
         now = time.monotonic()
         timestamp, cached = self._dependency_cache
-        if cached and now - timestamp < 3:
+        ttl = 30 if self.provider is not None else 3
+        if cached and now - timestamp < ttl:
             return cached
         if self.provider is not None:
-            model_ready, model_error = True, ""
+            model_ready, model_error = probe_provider(self.provider, timeout=3)
         else:
             model_ready, model_error = probe_model(self.base_url, timeout=2)
         m1_ready = None
