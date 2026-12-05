@@ -16,6 +16,13 @@ def _encode(value: int, length: int) -> str:
     return "".join(reversed(chars))
 
 
+def _decode(value: str) -> int:
+    result = 0
+    for ch in value:
+        result = (result << 5) | CROCKFORD.index(ch)
+    return result
+
+
 def ulid(now_ms: int | None = None, randomness: bytes | None = None) -> str:
     """26 字符 Crockford Base32 ULID：10 字符时间 + 16 字符随机。"""
     now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
@@ -25,6 +32,25 @@ def ulid(now_ms: int | None = None, randomness: bytes | None = None) -> str:
     time_part = _encode(now_ms & ((1 << 48) - 1), 10)
     random_part = _encode(int.from_bytes(randomness[:10], "big"), 16)
     return time_part + random_part
+
+
+def parse_ulid(value: str) -> tuple[int, bytes]:
+    """解析 26 字符 Crockford Base32 ULID，返回 (48 位毫秒时间戳, 10 字节随机数)。
+
+    字符 I/L/O/U 非法；长度或字符非法抛 ValueError。
+    """
+    if not isinstance(value, str):
+        raise ValueError("value must be a string")
+    if len(value) != 26:
+        raise ValueError("ULID must be exactly 26 characters")
+    for ch in value:
+        if ch not in CROCKFORD:
+            raise ValueError(f"invalid ULID character: {ch!r}")
+    time_value = _decode(value[:10])
+    random_value = _decode(value[10:])
+    now_ms = time_value & ((1 << 48) - 1)
+    randomness = random_value.to_bytes(10, "big")
+    return now_ms, randomness
 
 
 def run_id(now_ms: int | None = None, randomness: bytes | None = None) -> str:
