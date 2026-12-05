@@ -258,7 +258,7 @@ python -m bandi.selfdev develop `
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 82 tests, 0 failures, 0 errors |
-| Python pytest | 246 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复、强杀恢复、自查与自开发测试） |
+| Python pytest | 247 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复、强杀恢复、自查与自开发测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
