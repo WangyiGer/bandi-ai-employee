@@ -86,6 +86,17 @@ def test_http_private_host_blocked(tmp_path):
     assert "private" in result.error
 
 
+def test_http_dns_to_private_blocked(tmp_path, monkeypatch):
+    import socket
+    monkeypatch.setattr(socket, "getaddrinfo",
+                        lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                                                  ("10.0.0.5", 0))])
+    executor = make_executor(tmp_path, http_allow=["example.com"])
+    result = executor.execute("http.get", {"url": "https://example.com"})
+    assert not result.ok
+    assert "private" in result.error
+
+
 def test_mail_and_db_are_stubs_with_approval(tmp_path):
     executor = make_executor(tmp_path)
     mail = executor.execute("mail.send", {"to": "x"}, approval_id="apv-1")

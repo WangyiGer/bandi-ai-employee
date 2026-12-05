@@ -121,6 +121,9 @@ def test_run_approval_card_action_calls_m1(tmp_path):
     response = gateway.handle_card_action(action)
     assert response["decision"] == "approved"
     assert scheduler.resolved[0][0] == "run-1"
+    second = gateway.handle_card_action(action)
+    assert second["dup"] is True
+    assert len(scheduler.resolved) == 1
 
 
 def test_empty_text_sends_alert(tmp_path, feishu_event):

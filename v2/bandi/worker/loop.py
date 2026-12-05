@@ -135,7 +135,14 @@ class AgentLoop:
                 if self.config.allowed_tools is not None and call.name not in self.config.allowed_tools:
                     result = {"ok": False, "error": f"tool not allowed: {call.name}"}
                 else:
-                    gate = self.tool_gate(call.name, call.arguments) if self.tool_gate else {"decision": "allowed"}
+                    try:
+                        gate = self.tool_gate(call.name, call.arguments) if self.tool_gate else {"decision": "allowed"}
+                    except Exception as exc:  # noqa: BLE001 - M1 拒绝/不可达要变成结构化结果
+                        code = str(getattr(exc, "code", "") or "")
+                        reason = "budget_exceeded" if code == "budget_exceeded" else "m1_error"
+                        events.append({"type": "error", "message": f"{reason}: {type(exc).__name__}"})
+                        return self._result(reason, events=events, attempts=attempts,
+                                            usage=usage, error=str(exc))
                     decision = str((gate or {}).get("decision") or "allowed")
                     if decision == "approval_required":
                         pending = {"tool": call.name, "args": call.arguments,
@@ -155,10 +162,16 @@ class AgentLoop:
                     if self.executor is None:
                         result = {"ok": False, "error": "no tool executor configured"}
                     else:
-                        result = self.executor.execute(
-                            call.name, call.arguments,
-                            approval_id=(gate or {}).get("approval_id"),
-                        ).to_dict()
+                        try:
+                            result = self.executor.execute(
+                                call.name, call.arguments,
+                                approval_id=(gate or {}).get("approval_id"),
+                            ).to_dict()
+                        except Exception as exc:  # noqa: BLE001 - 工具异常不拖垮整个 worker
+                            events.append({"type": "error",
+                                           "message": f"tool execution failed: {type(exc).__name__}"})
+                            return self._result("failed", events=events, attempts=attempts,
+                                                usage=usage, error=str(exc))
                         attempt_no = int((gate or {}).get("attempt_no") or len(attempts) + 1)
                         receipt = {"ok": bool(result.get("ok")), "tool": call.name}
                         attempts.append({

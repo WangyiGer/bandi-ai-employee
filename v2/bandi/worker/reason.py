@@ -14,6 +14,7 @@ REASON_OUTCOME = {
     "approval_required": "waiting_approval",
     "budget_exceeded": "failed",
     "provider_error": "failed",
+    "m1_error": "failed",
     "missing_turn_end": "failed",
 }
 

@@ -97,6 +97,11 @@ class FileDispatchQueue:
     def list_pending(self) -> list[Dispatch]:
         return self.list_by_status("queued")
 
+    def list_payloads(self, status: str) -> list[dict[str, Any]]:
+        """返回带 `_queue` 元数据的原始负载；恢复流程需要 run_id/approval_id。"""
+        with self._lock:
+            return [payload for _, payload in self._scan(status)]
+
     def position(self, dispatch_id: str) -> int:
         with self._lock:
             pending = self.list_pending()

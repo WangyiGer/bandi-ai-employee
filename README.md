@@ -25,7 +25,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   170 条 pytest
+│  ├─ tests/                   179 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -51,7 +51,7 @@ E:\Ai员工
 # Java：77 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：170 条 pytest
+# Python：179 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -163,7 +163,7 @@ DeepSeek 变量：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 77 tests, 0 failures, 0 errors |
-| Python pytest | 170 passed（当前工作区，含 M1/M2 适配器离线测试） |
+| Python pytest | 179 passed（当前工作区，含 M1/M2/M3/M4 离线测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
@@ -174,4 +174,8 @@ DeepSeek 变量：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、
 - [项目分析与还原说明](docs/01-项目分析与还原说明.md)
 - [架构与契约](docs/02-架构与契约.md)
 - [交付门禁](docs/03-交付门禁.md)
+- [生产化记录](docs/04-生产化记录.md)
+- [环境与凭证清单](docs/05-环境与凭证清单.md)
+- [部署与运维 SOP](docs/06-部署与运维SOP.md)
+- [验收记录](docs/07-验收记录.md)
 - [回滚手册](docs/ROLLBACK.md)

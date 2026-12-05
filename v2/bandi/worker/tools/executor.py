@@ -9,6 +9,7 @@ import ipaddress
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import urllib.error
 import urllib.parse
@@ -203,7 +204,7 @@ class ToolExecutor:
         host = (parsed.hostname or "").lower()
         if not host or host not in self.http_allow:
             return ToolResult("http.get", False, error=f"host is not allowlisted: {host}")
-        if self._is_private_host(host):
+        if self._is_private_host(host) or self._resolves_private(host):
             return ToolResult("http.get", False, error="private host is blocked")
         try:
             request = urllib.request.Request(url, headers={"User-Agent": "bandi-worker/1.0"})
@@ -226,6 +227,22 @@ class ToolExecutor:
         except ValueError:
             return False
         return address.is_private or address.is_loopback or address.is_link_local
+
+    @staticmethod
+    def _resolves_private(host: str) -> bool:
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError:
+            return True  # 无法解析时不放行，避免 DNS 失败被当成可访问
+        for info in infos:
+            raw = info[4][0]
+            try:
+                address = ipaddress.ip_address(raw)
+            except ValueError:
+                continue
+            if address.is_private or address.is_loopback or address.is_link_local:
+                return True
+        return False
 
     # ---------- v1 stubs ----------
 

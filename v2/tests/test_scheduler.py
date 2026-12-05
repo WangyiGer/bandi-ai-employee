@@ -109,3 +109,54 @@ def test_metrics_reject_rate(tmp_path):
 def test_unknown_run_approval_returns_not_continued(tmp_path):
     scheduler, _, _, _, _, _ = build(tmp_path)
     assert scheduler.on_approval_resolved("run-nope", "apv", "approved", "ou")["continued"] is False
+
+
+def test_approval_resume_survives_pending_store_restart(tmp_path):
+    scheduler, queue, client, store, transport, pending = build(tmp_path)
+    dispatch = from_text("删掉旧日志", source="verify")
+    queue.submit(dispatch)
+    scheduler.tick()
+    payload = queue.find(dispatch.dispatch_id)
+    run_id = payload["_queue"]["run_id"]
+    approval_id = payload["_queue"]["approval_id"]
+    client.resolve_approval(run_id, approval_id, "approved", "ou_owner", f"ap-{run_id}")
+
+    pending.close()
+    reopened = PendingStore(tmp_path / "scheduler.db")
+    restarted = Scheduler(queue, client, GovernanceGate(store), scheduler.outbox,
+                          store, pool_size=2, pending_store=reopened, run_agent=False)
+    result = restarted.on_approval_resolved(run_id, approval_id, "approved", "ou_owner")
+    assert result["status"] == "succeeded"
+    assert queue.find(dispatch.dispatch_id)["_queue"]["status"] == "done"
+    second = restarted.on_approval_resolved(run_id, approval_id, "approved", "ou_owner")
+    assert second["continued"] is False
+    assert second["reason"] == "no_pending_run"
+    reopened.close()
+    scheduler, queue, client, store, transport, pending = build(tmp_path)
+    dispatch = from_text("修复登录页", source="verify")
+    queue.submit(dispatch)
+    queue.claim_next(0)
+    run = client.create_run("key-recover", dispatch.dispatch_id, dispatch.assignee, 2, 500000)
+    client.start_run(run["run_id"], "start-recover")
+    queue.update_run_id(dispatch.dispatch_id, run["run_id"])
+
+    result = scheduler.recover_interrupted()
+    assert result["count"] == 1
+    assert result["recovered"][0]["result"] == "dead_interrupted"
+    assert queue.find(dispatch.dispatch_id)["_queue"]["status"] == "dead"
+    assert client.get_run(run["run_id"])["status"] == "running"
+
+
+def test_recover_terminal_running_marks_done(tmp_path):
+    scheduler, queue, client, store, transport, pending = build(tmp_path)
+    dispatch = from_text("修复登录页", source="verify")
+    queue.submit(dispatch)
+    queue.claim_next(0)
+    run = client.create_run("key-recover-2", dispatch.dispatch_id, dispatch.assignee, 2, 500000)
+    client.start_run(run["run_id"], "start-recover-2")
+    client.finish_run(run["run_id"], "finish-recover-2", "succeeded", 0, [])
+    queue.update_run_id(dispatch.dispatch_id, run["run_id"])
+
+    result = scheduler.recover_interrupted()
+    assert result["recovered"][0]["result"] == "done"
+    assert queue.find(dispatch.dispatch_id)["_queue"]["status"] == "done"

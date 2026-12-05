@@ -89,16 +89,22 @@ class FeishuGateway:
 
     def handle_card_action(self, event: dict[str, Any]) -> dict[str, Any]:
         event_id = str((event.get("header") or {}).get("event_id") or event.get("event_id") or "")
+        if event_id and self.dedup.seen(f"card:{event_id}"):
+            return {"dup": True, "event_id": event_id, "toast": "重复操作已忽略"}
         value = ((event.get("action") or {}).get("value") or {})
         operator = str((event.get("operator") or {}).get("open_id") or "unknown")
         kind = value.get("kind")
         if kind == "dispatch_approval":
             dispatch_id = str(value.get("dispatch_id") or "")
             decision = str(value.get("decision") or "")
-            return self._resolve_dispatch(dispatch_id, decision, operator)
-        if kind == "run_approval":
-            return self._resolve_run(value, operator, event_id)
-        return {"error": "unknown_action_kind", "kind": kind}
+            result = self._resolve_dispatch(dispatch_id, decision, operator)
+        elif kind == "run_approval":
+            result = self._resolve_run(value, operator, event_id)
+        else:
+            return {"error": "unknown_action_kind", "kind": kind}
+        if event_id and not result.get("error"):
+            self.dedup.mark(f"card:{event_id}", event_type="card.action.trigger")
+        return result
 
     def _resolve_dispatch(self, dispatch_id: str, decision: str, operator: str) -> dict[str, Any]:
         if decision == "approved":

@@ -171,6 +171,46 @@ class Scheduler:
         self.tick()
         return payload
 
+    def recover_interrupted(self) -> dict[str, Any]:
+        """重启后的保守恢复：只读 M1 状态，不自动重试可能已产生副作用的 run。
+
+        - M1 终态：队列标 done；
+        - M1 waiting_approval：队列标 awaiting_approval，等待人工审批；
+        - M1 running/created 或不可达：标 dead，保留 run_id 供人工排查/取消，不自动 replay。
+        """
+        recovered: list[dict[str, Any]] = []
+        for payload in self.queue.list_payloads("running"):
+            dispatch = Dispatch.from_dict(payload["dispatch"])
+            run_id = str((payload.get("_queue") or {}).get("run_id") or "")
+            item = {"dispatch_id": dispatch.dispatch_id, "run_id": run_id}
+            if not run_id:
+                self.queue.mark_dead(dispatch.dispatch_id, "interrupted before run_id")
+                item["result"] = "dead_no_run"
+                recovered.append(item)
+                continue
+            try:
+                view = self.client.get_run(run_id)
+            except Exception as exc:  # noqa: BLE001
+                self.queue.mark_dead(dispatch.dispatch_id, f"m1_unreachable: {type(exc).__name__}")
+                item["result"] = "dead_m1_unreachable"
+                recovered.append(item)
+                continue
+            status = str(view.get("status") or "")
+            if status in TERMINAL:
+                self.queue.mark_done(dispatch.dispatch_id, run_id)
+                item["result"] = "done"
+            elif status == "waiting_approval":
+                approval_id = str((payload.get("_queue") or {}).get("approval_id")
+                                  or view.get("approval_id") or "")
+                self.queue.mark_waiting(dispatch.dispatch_id, run_id, approval_id)
+                item["result"] = "waiting_approval"
+            else:
+                self.queue.mark_dead(dispatch.dispatch_id,
+                                     f"interrupted_run_status={status}; manual replay required")
+                item["result"] = "dead_interrupted"
+            recovered.append(item)
+        return {"recovered": recovered, "count": len(recovered)}
+
     # ---------- 执行 ----------
 
     def _execute(self, dispatch: Dispatch) -> None:

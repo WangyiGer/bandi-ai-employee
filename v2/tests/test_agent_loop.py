@@ -100,3 +100,18 @@ def test_tool_gate_attempt_no_is_recorded():
     loop = AgentLoop(provider, executor=FakeExecutor(), tool_gate=gate)
     result = loop.run("写文件")
     assert result.attempts[0]["attempt_no"] == 7
+
+
+def test_m1_budget_error_stops_loop():
+    class BudgetError(Exception):
+        code = "budget_exceeded"
+
+    provider = FakeProvider([
+        response("写", [ToolCall("c1", "fs.write", {"path": "a", "content": "x"})]),
+    ])
+    def gate(tool, args):
+        raise BudgetError("no budget")
+    loop = AgentLoop(provider, executor=FakeExecutor(), tool_gate=gate)
+    result = loop.run("写文件")
+    assert result.reason_kind == "budget_exceeded"
+    assert result.outcome == "failed"
