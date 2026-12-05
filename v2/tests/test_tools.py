@@ -20,6 +20,29 @@ def test_fs_read_and_list(tmp_path):
     assert listing.ok and "a.txt" in listing.output
 
 
+def test_fs_read_paginates_large_file(tmp_path):
+    executor = make_executor(tmp_path)
+    content = "".join(str(index % 10) for index in range(4500))
+    (tmp_path / "allowed" / "large.txt").write_text(content, encoding="utf-8")
+
+    first = executor.execute("fs.read", {"path": "allowed/large.txt"})
+    assert first.ok
+    assert len(first.output) == 2000
+    assert first.metadata["truncated"] is True
+    assert first.metadata["next_offset"] == 2000
+
+    second = executor.execute("fs.read", {"path": "allowed/large.txt",
+                                          "offset": first.metadata["next_offset"]})
+    assert second.ok
+    assert second.metadata["next_offset"] == 4000
+
+    last = executor.execute("fs.read", {"path": "allowed/large.txt",
+                                        "offset": second.metadata["next_offset"]})
+    assert last.ok
+    assert "truncated" not in last.metadata
+    assert first.output + second.output + last.output == content
+
+
 def test_fs_write(tmp_path):
     executor = make_executor(tmp_path)
     result = executor.execute("fs.write", {"path": "allowed/b.txt", "content": "世界"})

@@ -22,8 +22,12 @@ DANGEROUS = {"fs.delete", "shell.exec", "mail.send", "db.drop"}
 DEFAULT_COMMANDS = {"python", "python.exe", "python3", "mvn", "mvn.cmd", "git", "pytest"}
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
-    {"type": "function", "function": {"name": "fs.read", "description": "读取文本文件",
-     "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+    {"type": "function", "function": {"name": "fs.read", "description": "读取文本文件；支持 offset/limit 分页，单次最多 2000 字节",
+     "parameters": {"type": "object", "properties": {
+         "path": {"type": "string"},
+         "offset": {"type": "integer", "minimum": 0, "description": "字节偏移，默认 0"},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 2000,
+                   "description": "本次最多读取字节数，默认 2000"}},
                     "required": ["path"]}}},
     {"type": "function", "function": {"name": "fs.list", "description": "列出目录",
      "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}},
@@ -122,9 +126,22 @@ class ToolExecutor:
         path = self._safe_path(str(args.get("path") or ""))
         if not path.is_file():
             return ToolResult("fs.read", False, error="not a file")
-        data = path.read_bytes()[: self.max_output]
-        text = data.decode("utf-8", "replace")
-        return ToolResult("fs.read", True, output=text, metadata={"bytes": len(data)})
+        raw = path.read_bytes()
+        offset = max(0, int(args.get("offset") or 0))
+        limit = int(args.get("limit") or 2000)
+        limit = max(1, min(limit, 2000, self.max_output))
+        if offset > len(raw):
+            return ToolResult("fs.read", False, error="offset beyond file size",
+                              metadata={"total_bytes": len(raw), "offset": offset})
+        chunk = raw[offset:offset + limit]
+        text = chunk.decode("utf-8", "replace")
+        metadata: dict[str, Any] = {"bytes": len(chunk), "total_bytes": len(raw),
+                                    "offset": offset}
+        next_offset = offset + len(chunk)
+        if next_offset < len(raw):
+            metadata["truncated"] = True
+            metadata["next_offset"] = next_offset
+        return ToolResult("fs.read", True, output=text, metadata=metadata)
 
     def _tool_fs_list(self, args: dict[str, Any], _approval_id: str | None) -> ToolResult:
         path = self._safe_path(str(args.get("path") or "."))
