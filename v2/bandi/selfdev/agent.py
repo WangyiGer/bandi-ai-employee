@@ -120,6 +120,7 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
         )
         config_ = AgentConfig(max_turns=max_turns, system_prompt=SELFDEV_SYSTEM_PROMPT,
                               allowed_tools=set(SELFDEV_TOOLS),
+                              recover_text_tool_calls=True,
                               max_history_chars=max_history_chars,
                               max_output_chars=max_output_chars)
 

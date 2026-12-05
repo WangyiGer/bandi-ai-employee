@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .providers.base import Provider, ProviderError, ProviderResponse, Usage
+from .providers.base import Provider, ProviderError, ProviderResponse, ToolCall, Usage
 from .reason import outcome_for_reason
 from .tools.executor import DANGEROUS, ToolExecutor, tool_schemas
 
@@ -32,12 +32,67 @@ def default_system_prompt(boundary: dict[str, Any] | None = None) -> str:
     )
 
 
+def _recover_text_tool_calls(content: str, schemas: list[dict[str, Any]]) -> list[ToolCall]:
+    """把严格 JSON 形态的“文本工具调用”还原成真实 ToolCall。
+
+    只接受完整 JSON，不猜自然语言；调用仍会经过 M1 gate 和执行器边界。
+    这是给不支持稳定 tools 协议的小模型的兼容层，默认关闭。
+    """
+    text = str(content or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+    try:
+        value = json.loads(text)
+    except (ValueError, TypeError):
+        return []
+    if isinstance(value, dict):
+        if isinstance(value.get("tool_calls"), list):
+            raw = value["tool_calls"]
+        elif value.get("name") and isinstance(value.get("arguments"), (dict, str)):
+            raw = [value]
+        elif isinstance(value.get("function"), dict):
+            raw = [value]
+        else:
+            return []
+    elif isinstance(value, list):
+        raw = value
+    else:
+        return []
+    allowed = {item.get("function", {}).get("name") for item in schemas
+               if isinstance(item, dict) and isinstance(item.get("function"), dict)}
+    calls: list[ToolCall] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        function = item.get("function") if isinstance(item.get("function"), dict) else item
+        name = str(function.get("name") or item.get("name") or "")
+        if not name or name not in allowed:
+            continue
+        args = function.get("arguments", item.get("arguments"))
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                continue
+        if not isinstance(args, dict):
+            continue
+        calls.append(ToolCall(
+            call_id=str(item.get("id") or f"recovered-{index}"),
+            name=name,
+            arguments=args,
+        ))
+    return calls
+
+
 @dataclass
 class AgentConfig:
     max_turns: int = 8
     max_cost_micro_usd: int = 300_000
     max_output_chars: int = 8_000
     max_history_chars: int = 12_000
+    recover_text_tool_calls: bool = False
     system_prompt: str = ""
     allowed_tools: set[str] | None = None
 
@@ -173,7 +228,13 @@ class AgentLoop:
                                     usage=usage, error="budget_exceeded")
 
             events.append({"type": "turn", "turn": turn, "text": response.content})
-            if not response.tool_calls:
+            tool_calls = list(response.tool_calls)
+            if not tool_calls and self.config.recover_text_tool_calls:
+                tool_calls = _recover_text_tool_calls(response.content, schemas)
+                if tool_calls:
+                    events.append({"type": "tool_call_recovered", "count": len(tool_calls)})
+                    response.content = ""
+            if not tool_calls:
                 events.append({"type": "turn_end", "reason": {"kind": "completed"}})
                 return self._result("completed", events=events, attempts=attempts,
                                     usage=usage, content=response.content)
@@ -185,12 +246,12 @@ class AgentLoop:
                     {"id": call.call_id, "type": "function",
                      "function": {"name": call.name,
                                   "arguments": json.dumps(call.arguments, ensure_ascii=False)}}
-                    for call in response.tool_calls
+                    for call in tool_calls
                 ],
             }
             messages.append(assistant_message)
 
-            for call in response.tool_calls:
+            for call in tool_calls:
                 events.append({"type": "tool_call", "tool": call.name, "args": call.arguments})
                 result = self._run_tool(call, turn=turn, messages=messages,
                                         events=events, attempts=attempts, usage=usage)
