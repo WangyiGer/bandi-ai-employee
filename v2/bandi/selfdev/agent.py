@@ -41,6 +41,8 @@ SELFDEV_SYSTEM_PROMPT = """你是班底（Bandi）的自开发工程师，在隔
 8. 必须实际调用 fs.write 写入文件；只在回复里贴代码、或声称“已修改”但没有工具写入，视为未完成。
 9. 需要读取或写入文件时，必须发起真实的 tool_calls；不要把 {"tool_calls": ...} 写在回答正文里，也不要等待用户提供文件内容。
 10. 工具调用是你自己的动作；项目文件就在当前工作区，先自己调用 fs.list/fs.read 查看。
+11. shell.test 的工作目录就是当前 worktree 根目录；命令必须是单条命令，禁止使用 cd、&&、||、管道、重定向、set/export 等 shell 语法。Python 测试直接用 `python -m pytest -q v2/tests/test_ids.py` 或 `python -m pytest -q`，Maven 用 `mvn -f m1/pom.xml -B test`。
+12. 相关测试通过后立即停止调用工具，用最终回答总结改动与测试结果；不要反复运行已经通过的测试，也不要为了确认路径再执行 pwd、collect-only 或目录探测。
 """
 
 
@@ -117,6 +119,7 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
             "不要要求用户提供文件内容，也不要把 tool_calls 写成正文。"
             "必须调用 fs.write 实际写入文件；只描述改动不算完成。"
             "改完运行相关测试，并说明改动与风险。不要提交、不要改主工作区。"
+            "shell.test 已在 worktree 根目录执行，不要用 cd/&&/管道；测试通过后立即总结，不要反复跑同一测试。"
         )
         config_ = AgentConfig(max_turns=max_turns, system_prompt=SELFDEV_SYSTEM_PROMPT,
                               allowed_tools=set(SELFDEV_TOOLS),
