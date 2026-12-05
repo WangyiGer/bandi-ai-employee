@@ -64,7 +64,7 @@
 | 契约 golden | `pytest tests/test_conformance.py` | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | `python v2/verify.py --level runtime` | 4/4 |
 | policy 验收 | `python v2/verify.py --level policy` | 5/5 |
-| 交付门禁 | `python v2/delivery_gate.py --task .handoff/TASK-0001.md --strict-docs` | 见 `var/delivery/latest.json` |
+| 交付门禁 | `python v2/delivery_gate.py --task .handoff/TASK-0001.md --strict-docs` | 8/8 步 pass，退出 0（见 `var/delivery/latest.json`） |
 
 关键修复记录：
 

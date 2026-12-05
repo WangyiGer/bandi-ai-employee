@@ -1,9 +1,14 @@
 param(
+    [Alias('v')]
+    [switch]$Version,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$MavenArgs
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Version) {
+    $MavenArgs = @('-v') + $MavenArgs
+}
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $mvn = Join-Path $root 'tools\apache-maven-3.9.9\bin\mvn.cmd'
 
