@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     develop.add_argument("--model", default="")
     develop.add_argument("--base-url", default="")
     develop.add_argument("--m1-mode", choices=["stub", "http"], default=config.M1_MODE)
-    develop.add_argument("--max-turns", type=int, default=12)
+    develop.add_argument("--max-turns", type=int, default=16)
     develop.add_argument("--max-history-chars", type=int, default=6_000)
     develop.add_argument("--max-output-chars", type=int, default=3_000)
     develop.add_argument("--no-tests", action="store_true")

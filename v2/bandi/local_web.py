@@ -284,7 +284,7 @@ class LocalTaskService:
                     result = self.developer(
                         requirement=record["task"], model=self.model,
                         base_url=self.base_url, m1_mode=self.m1_mode,
-                        max_turns=max(12, self.max_turns), client=self.client,
+                        max_turns=max(16, self.max_turns), client=self.client,
                         on_run=persist_run, provider=self.provider,
                     )
                 else:
