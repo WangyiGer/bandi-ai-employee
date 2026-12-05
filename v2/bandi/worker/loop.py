@@ -15,6 +15,7 @@ from .reason import outcome_for_reason
 from .tools.executor import DANGEROUS, ToolExecutor, tool_schemas
 
 ToolGate = Callable[[str, dict[str, Any]], dict[str, Any]]
+RECOVERABLE_TOOLS = frozenset({"fs.read", "fs.list", "git.status"})
 
 
 def default_system_prompt(boundary: dict[str, Any] | None = None) -> str:
@@ -35,7 +36,7 @@ def default_system_prompt(boundary: dict[str, Any] | None = None) -> str:
 def _recover_text_tool_calls(content: str, schemas: list[dict[str, Any]]) -> list[ToolCall]:
     """把严格 JSON 形态的“文本工具调用”还原成真实 ToolCall。
 
-    只接受完整 JSON，不猜自然语言；调用仍会经过 M1 gate 和执行器边界。
+    只接受完整 JSON，不猜自然语言；只还原只读工具，绝不还原 fs.write 等有副作用的调用。
     这是给不支持稳定 tools 协议的小模型的兼容层，默认关闭。
     """
     text = str(content or "").strip()
@@ -68,7 +69,7 @@ def _recover_text_tool_calls(content: str, schemas: list[dict[str, Any]]) -> lis
             continue
         function = item.get("function") if isinstance(item.get("function"), dict) else item
         name = str(function.get("name") or item.get("name") or "")
-        if not name or name not in allowed:
+        if not name or name not in allowed or name not in RECOVERABLE_TOOLS:
             continue
         args = function.get("arguments", item.get("arguments"))
         if isinstance(args, str):

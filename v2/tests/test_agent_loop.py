@@ -79,9 +79,9 @@ def test_tool_output_is_trimmed_to_history_budget():
     assert len(tool_messages[0]["content"]) < 2_100
 
 
-def test_text_tool_call_is_recovered_when_enabled():
+def test_text_read_tool_call_is_recovered_when_enabled():
     provider = FakeProvider([
-        response('{"name":"fs.write","arguments":{"path":"a.txt","content":"x"}}'),
+        response('{"name":"fs.read","arguments":{"path":"a.txt"}}'),
         response("完成"),
     ])
     executor = FakeExecutor()
@@ -90,11 +90,27 @@ def test_text_tool_call_is_recovered_when_enabled():
         executor=executor,
         config=AgentConfig(max_turns=3, recover_text_tool_calls=True),
     )
+    result = loop.run("读 a.txt")
+    assert result.reason_kind == "completed"
+    assert executor.calls[0][0] == "fs.read"
+    assert result.attempts[0]["tool"] == "fs.read"
+    assert any(event.get("type") == "tool_call_recovered" for event in result.events)
+
+
+def test_text_write_tool_call_is_not_recovered():
+    provider = FakeProvider([
+        response('{"name":"fs.write","arguments":{"path":"a.txt","content":"x"}}'),
+    ])
+    executor = FakeExecutor()
+    loop = AgentLoop(
+        provider,
+        executor=executor,
+        config=AgentConfig(max_turns=2, recover_text_tool_calls=True),
+    )
     result = loop.run("写 a.txt")
     assert result.reason_kind == "completed"
-    assert executor.calls[0][0] == "fs.write"
-    assert result.attempts[0]["tool"] == "fs.write"
-    assert any(event.get("type") == "tool_call_recovered" for event in result.events)
+    assert executor.calls == []
+    assert result.attempts == []
 
 
 def test_max_turns():
