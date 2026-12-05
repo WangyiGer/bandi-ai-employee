@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config
+from .errors import M1InteractionError
 from .local_agent import resume_task, run_task
 from .m1client import make_client
 
@@ -224,7 +225,8 @@ class LocalTaskService:
             if not run_id or not approval_id:
                 raise ValueError("task is missing run_id/approval_id")
             key = f"local-approval-{task_id}-{uuid.uuid4().hex[:8]}"
-            self.client.resolve_approval(run_id, approval_id, decision, operator, key)
+            m1_decision = "approved" if decision == "approved" else "denied"
+            self.client.resolve_approval(run_id, approval_id, m1_decision, operator, key)
             if decision == "rejected":
                 result["status"] = "cancelled"
                 self.store.update(task_id, status="cancelled",
@@ -316,6 +318,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "task_not_found"})
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             return self._json(400, {"error": str(exc)})
+        except M1InteractionError as exc:
+            return self._json(502, {"error": "m1_error", "detail": str(exc)})
+        except Exception as exc:  # noqa: BLE001 - 保证 HTTP 连接不会半途断开
+            return self._json(500, {"error": "internal_error", "detail": str(exc)})
 
     def log_message(self, fmt: str, *args) -> None:
         if args and str(args[1]) >= "400":

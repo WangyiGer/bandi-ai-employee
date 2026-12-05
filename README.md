@@ -25,7 +25,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   188 条 pytest
+│  ├─ tests/                   189 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -51,7 +51,7 @@ E:\Ai员工
 # Java：77 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：188 条 pytest
+# Python：189 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -134,6 +134,13 @@ $env:PYTHONPATH = "E:\Ai员工\v2"
 python -m bandi.local_web --port 18888
 ```
 
+默认用 stub M1，适合只读/离线演示。要验证“审批跨进程持久化”，先启动真实 M1，再让 Web 连过去：
+
+```powershell
+java -jar .\m1\target\m1.jar --port 18080 --data .\var\m1 --contracts .\vendor\m1-contract
+python -m bandi.local_web --port 18888 --m1-mode http
+```
+
 浏览器打开 `http://127.0.0.1:18888`。页面可以：
 
 - 输入自然语言任务并提交；
@@ -141,6 +148,7 @@ python -m bandi.local_web --port 18888
 - 任务历史写入 `var/local_web/tasks.db`，服务重启后仍能查看；
 - 默认只读，勾选“允许写文件 / 跑测试”后才开放 `fs.write/shell.test/http.get`；
 - 危险工具默认关闭；勾选“危险工具（需审批）”后，详情页会出现“通过/拒绝”，通过后从 `AgentLoop` 挂起点继续执行。
+- 危险任务自动使用 M1 tier 2；M1 侧审批记录落 `var/m1/m1.db`，Web/M1 都重启后仍能审批。
 
 安全边界：只监听 `127.0.0.1`，没有公网入口、没有登录体系，适合单机开发/验收；多人使用应换成正式 Web 控制台或接回飞书。
 
@@ -192,7 +200,7 @@ python -m bandi.local_web --port 18888
 4. **Tauri -> tkinter 只读控制台**：环境没有 Rust 工具链；保留“只读、无写入口”的语义。
 5. **飞书真实租户未验收**：`LarkTransport.send_card` 与 `LarkLongConnection` 已接 `lark-oapi 1.9.0`，但当前没有 `FEISHU_APP_ID/SECRET`、测试群和审批人；缺依赖/凭据仍抛 `NotWiredError`，本地用 `FakeTransport` 跑闭环。
 6. **DeepSeek 真实调用未验收**：`DeepSeekProvider`（OpenAI 兼容 `/chat/completions`）、受控 `ToolExecutor`、`AgentLoop` 已实现，但当前没有 `DEEPSEEK_API_KEY`；测试用注入的 `http_post`/fake provider，不访问外网。
-7. **默认 `BANDI_M1_MODE=stub`**：测试不会误连真控制面；连真 M1 必须显式 `BANDI_M1_MODE=http`。
+7. **默认 `BANDI_M1_MODE=stub`**：测试不会误连真控制面；本地 Web 已用 `--m1-mode http` 对 `m1.jar` 跑通审批与跨进程重启，但生产部署仍需显式切换并做服务化。
 8. **`mail.send` / `db.drop` 只做受控 stub**：v1 保留 M1 审批链与审计，但不接真实邮件/数据库凭据。
 
 ## 6. 验收基线
@@ -200,7 +208,7 @@ python -m bandi.local_web --port 18888
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 77 tests, 0 failures, 0 errors |
-| Python pytest | 188 passed（当前工作区，含本机 Web/Ollama 与审批恢复测试） |
+| Python pytest | 189 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP 与审批恢复测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |

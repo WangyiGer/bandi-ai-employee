@@ -121,6 +121,7 @@ def test_rejecting_approval_cancels_task(tmp_path):
         rejected = service.approve(record["id"], "rejected")
         assert rejected["status"] == "cancelled"
         assert rejected["result"]["status"] == "cancelled"
+        assert client.calls[0][2] == "denied"
     finally:
         service.close()
 

@@ -23,6 +23,13 @@ WRITE_TOOLS = READ_TOOLS | {"fs.write", "shell.test", "http.get"}
 DANGEROUS_TOOLS = {"fs.delete", "shell.exec", "mail.send", "db.drop"}
 
 
+def _capability_tier(*, write: bool, dangerous: bool) -> int:
+    """M1 契约：fs.delete/shell.exec 等危险工具至少 tier 2。"""
+    if dangerous:
+        return 2
+    return 1 if write else 0
+
+
 def _client(mode: str):
     return HttpM1Client() if mode == "http" else StubM1Client()
 
@@ -71,7 +78,7 @@ def run_task(*, task: str, model: str = "qwen3:4b",
         idempotency_key=f"local-{suffix}",
         dispatch_id=f"local-{suffix}",
         assignee="local-agent",
-        capability_tier=1 if write else 0,
+        capability_tier=_capability_tier(write=write, dangerous=dangerous),
         budget_micro_usd=budget,
     )
     run_id = str(run["run_id"])
