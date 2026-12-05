@@ -42,6 +42,11 @@
 | worktree 环境 | pytest + Maven 全通过 |
 | 八步门禁 | 见 `var/delivery/latest.json` |
 
+## 花费
+
+- 模型为本机 Ollama `qwen3:4b`，无外部模型 API 费用；仅消耗本机资源与人工审阅时间。
+- 本轮未产生可计费云端 token。
+
 ## 已知限制
 
 - 自开发仍不自动 commit/merge/apply；主仓补丁必须人工审阅。

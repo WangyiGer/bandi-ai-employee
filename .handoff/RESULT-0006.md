@@ -48,6 +48,11 @@
 | 全仓自查 | 0 error / 0 warn / 0 info |
 | 八步门禁 | 见 `var/delivery/latest.json` |
 
+## 花费
+
+- 模型为本机 Ollama `qwen3:4b`，无外部模型 API 费用；仅消耗本机 CPU/GPU 与人工验证时间。
+- 本轮未产生可计费云端 token。
+
 ## 已知限制
 
 - 自开发不自动 commit/merge/apply；补丁必须人工审阅后合入。

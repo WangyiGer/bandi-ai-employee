@@ -22,6 +22,11 @@
 | 确定性静态审查 | 0 error / 0 warn / 0 info |
 | 八步门禁 | 8/8 pass，exit 0（`var/delivery/latest.json`） |
 
+## 花费
+
+- 本轮为本机测试与自优化，无外部模型 API 费用；仅消耗本机资源与人工验证时间。
+- 本轮未产生可计费云端 token。
+
 ## 已知限制
 
 - `TaskStore.list()` 仍为全量查询；任务量大时需要分页/筛选。
