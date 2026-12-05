@@ -62,6 +62,7 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
                 base_url: str = "http://127.0.0.1:11434/v1",
                 m1_mode: str = config.M1_MODE, client=None,
                 provider=None, max_turns: int = 12,
+                max_history_chars: int = 6_000, max_output_chars: int = 3_000,
                 budget_micro_usd: int = config.DEFAULT_BUDGET_MICRO_USD,
                 task_id: str | None = None, run_tests: bool = True,
                 timeout: float = 180.0, run_dir: str | Path | None = None,
@@ -118,7 +119,9 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
             "改完运行相关测试，并说明改动与风险。不要提交、不要改主工作区。"
         )
         config_ = AgentConfig(max_turns=max_turns, system_prompt=SELFDEV_SYSTEM_PROMPT,
-                              allowed_tools=set(SELFDEV_TOOLS))
+                              allowed_tools=set(SELFDEV_TOOLS),
+                              max_history_chars=max_history_chars,
+                              max_output_chars=max_output_chars)
 
         def run_agent(prompt_text: str):
             return run_agent_task(

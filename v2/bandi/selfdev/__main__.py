@@ -32,6 +32,7 @@ def _develop(args) -> int:
     result = run_selfdev(
         requirement=args.requirement, root=args.root, model=args.model,
         base_url=args.base_url, m1_mode=args.m1_mode, max_turns=args.max_turns,
+        max_history_chars=args.max_history_chars, max_output_chars=args.max_output_chars,
         run_tests=not args.no_tests, timeout=args.timeout,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -66,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     develop.add_argument("--base-url", default="http://127.0.0.1:11434/v1")
     develop.add_argument("--m1-mode", choices=["stub", "http"], default=config.M1_MODE)
     develop.add_argument("--max-turns", type=int, default=12)
+    develop.add_argument("--max-history-chars", type=int, default=6_000)
+    develop.add_argument("--max-output-chars", type=int, default=3_000)
     develop.add_argument("--no-tests", action="store_true")
     develop.add_argument("--timeout", type=float, default=180)
     develop.set_defaults(func=_develop)
