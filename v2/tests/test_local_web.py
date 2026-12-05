@@ -417,3 +417,27 @@ def test_runner_receives_run_created_callback(tmp_path):
         assert done["status"] == "succeeded"
     finally:
         service.close()
+
+
+def test_develop_receives_configured_provider(tmp_path):
+    seen = {}
+    provider = object()
+
+    def developer(**kwargs):
+        seen["provider"] = kwargs.get("provider")
+        return fake_developer(**kwargs)
+
+    service = LocalTaskService(
+        developer=developer, provider=provider, provider_name="openai",
+        db_path=tmp_path / "tasks.db",
+    )
+    try:
+        record = service.submit("开发一个 provider 测试", mode="develop")
+        done = wait_done(service, record["id"])
+        assert done["status"] == "succeeded"
+        assert seen["provider"] is provider
+        health = service.health()
+        assert health["provider"] == "openai"
+        assert health["model_ready"] is True
+    finally:
+        service.close()

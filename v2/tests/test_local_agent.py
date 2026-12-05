@@ -68,6 +68,21 @@ def test_run_task_closes_started_run_when_agent_raises(monkeypatch):
     assert client.finished == ("run-ok", "failed")
 
 
+def test_run_task_uses_injected_provider(monkeypatch):
+    seen = {}
+
+    def boom(**kwargs):
+        seen["provider"] = kwargs["provider"]
+        raise RuntimeError("agent down")
+
+    monkeypatch.setattr(local_agent, "run_agent_task", boom)
+    provider = object()
+    client = OkClient()
+    with pytest.raises(RuntimeError, match="agent down"):
+        local_agent.run_task(task="读 README", client=client, provider=provider)
+    assert seen["provider"] is provider
+
+
 def test_resume_task_closes_run_when_loop_raises(monkeypatch):
     class BoomLoop:
         def __init__(self, *args, **kwargs):

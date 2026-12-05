@@ -25,6 +25,8 @@ from .local_agent import resume_task, run_task
 from .m1client import make_client
 from .selfdev.agent import run_selfdev
 from .selfdev.review import review_repository
+from .worker.providers.base import ProviderError
+from .worker.providers.factory import build_provider
 from .worker.providers.ollama import probe_model
 
 WEB_ROOT = Path(__file__).with_name("web")
@@ -139,7 +141,7 @@ class LocalTaskService:
                  base_url: str = "http://127.0.0.1:11434/v1",
                  m1_mode: str = config.M1_MODE, max_turns: int = 6,
                  max_workers: int = 2, db_path: str | Path | None = None,
-                 client=None):
+                 client=None, provider=None, provider_name: str = "ollama"):
         self.runner = runner
         self.resumer = resumer
         self.reviewer = reviewer
@@ -148,6 +150,8 @@ class LocalTaskService:
         self.base_url = base_url
         self.m1_mode = m1_mode
         self.max_turns = max_turns
+        self.provider = provider
+        self.provider_name = provider_name
         self._slots = threading.Semaphore(max_workers)
         self._lock = threading.RLock()
         self._approval_inflight: set[str] = set()
@@ -281,7 +285,7 @@ class LocalTaskService:
                         requirement=record["task"], model=self.model,
                         base_url=self.base_url, m1_mode=self.m1_mode,
                         max_turns=max(12, self.max_turns), client=self.client,
-                        on_run=persist_run,
+                        on_run=persist_run, provider=self.provider,
                     )
                 else:
                     result = self.runner(
@@ -289,6 +293,7 @@ class LocalTaskService:
                         m1_mode=self.m1_mode, write=record["write"],
                         dangerous=record["dangerous"], max_turns=self.max_turns,
                         client=self.client, on_run=persist_run,
+                        provider=self.provider,
                     )
                 self._save_result(task_id, result)
             except Exception as exc:  # noqa: BLE001 - 单任务失败不能拖垮服务
@@ -308,7 +313,7 @@ class LocalTaskService:
                     pending=pending, model=self.model, base_url=self.base_url,
                     m1_mode=self.m1_mode, write=record["write"],
                     dangerous=record["dangerous"], max_turns=self.max_turns,
-                    client=self.client,
+                    client=self.client, provider=self.provider,
                 )
                 self._save_result(task_id, output)
             except Exception as exc:  # noqa: BLE001
@@ -396,7 +401,10 @@ class LocalTaskService:
         timestamp, cached = self._dependency_cache
         if cached and now - timestamp < 3:
             return cached
-        model_ready, model_error = probe_model(self.base_url, timeout=2)
+        if self.provider is not None:
+            model_ready, model_error = True, ""
+        else:
+            model_ready, model_error = probe_model(self.base_url, timeout=2)
         m1_ready = None
         m1_error = ""
         if self.m1_mode == "http":
@@ -418,7 +426,8 @@ class LocalTaskService:
         dependencies = self._dependencies()
         degraded = not dependencies["model_ready"] or dependencies["m1_ready"] is False
         return {"status": "degraded" if degraded else "ok", "mode": "local",
-                "model": self.model, "m1_mode": self.m1_mode,
+                "model": self.model, "provider": self.provider_name,
+                "m1_mode": self.m1_mode,
                 "service": "bandi-local-web", "recovered": self.recovery.get("count", 0),
                 **dependencies}
 
@@ -509,15 +518,36 @@ def make_server(port: int, service: LocalTaskService) -> ThreadingHTTPServer:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bandi-local-web")
     parser.add_argument("--port", type=int, default=18888)
-    parser.add_argument("--model", default="qwen3:4b")
-    parser.add_argument("--base-url", default="http://127.0.0.1:11434/v1")
+    parser.add_argument("--provider", choices=["ollama", "openai"], default="ollama")
+    parser.add_argument("--api-key-env", default="OPENAI_API_KEY",
+                        help="openai provider 的密钥环境变量名")
+    parser.add_argument("--model", default="")
+    parser.add_argument("--base-url", default="")
+    parser.add_argument("--model-timeout", type=float, default=180)
     parser.add_argument("--m1-mode", choices=["stub", "http"], default=config.M1_MODE)
     parser.add_argument("--max-turns", type=int, default=6)
     args = parser.parse_args(argv)
 
+    model = args.model or ("deepseek-chat" if args.provider == "openai" else "qwen3:4b")
+    base_url = args.base_url or (
+        "https://api.deepseek.com" if args.provider == "openai"
+        else "http://127.0.0.1:11434/v1"
+    )
+    provider = None
+    if args.provider == "openai":
+        try:
+            provider = build_provider(
+                args.provider, model=model, base_url=base_url,
+                timeout=args.model_timeout, api_key_env=args.api_key_env,
+            )
+        except ProviderError as exc:
+            raise SystemExit(str(exc)) from exc
     config.ensure_dirs()
-    service = LocalTaskService(model=args.model, base_url=args.base_url,
-                               m1_mode=args.m1_mode, max_turns=args.max_turns)
+    service = LocalTaskService(
+        model=model, base_url=base_url, m1_mode=args.m1_mode,
+        max_turns=args.max_turns, provider=provider,
+        provider_name=args.provider,
+    )
     server = make_server(args.port, service)
     print(f"bandi local web: http://127.0.0.1:{args.port}")
     try:

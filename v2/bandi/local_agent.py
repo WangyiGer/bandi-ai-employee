@@ -1,6 +1,7 @@
-"""本机真实 Agent 冒烟：Ollama + ToolExecutor + M1 ToolPolicy。
+"""本机真实 Agent 冒烟：Ollama / OpenAI 兼容 provider + ToolExecutor + M1 ToolPolicy。
 
-不依赖飞书和云端模型。默认只读；需要写文件/跑测试时显式加 `--write`。
+默认不依赖飞书，使用本机 Ollama；显式选择 openai 时从环境变量读 key。
+默认只读；需要写文件/跑测试时显式加 `--write`。
 危险工具（fs.delete/shell.exec/mail.send/db.drop）仍会要求审批；本 CLI 不自动审批。
 """
 
@@ -14,6 +15,8 @@ import uuid
 from . import config
 from .m1client import HttpM1Client, StubM1Client
 from .worker.loop import AgentConfig, AgentLoop
+from .worker.providers.base import ProviderError
+from .worker.providers.factory import build_provider
 from .worker.providers.ollama import OllamaProvider
 from .worker.runner import M1ToolGate, run_agent_task
 from .worker.tools.executor import ToolExecutor
@@ -84,7 +87,8 @@ def run_task(*, task: str, model: str = "qwen3:4b",
              base_url: str = "http://127.0.0.1:11434/v1",
              m1_mode: str = config.M1_MODE, write: bool = False,
              max_turns: int = 6, budget: int = config.DEFAULT_BUDGET_MICRO_USD,
-             client=None, dangerous: bool = False, on_run=None) -> dict:
+             client=None, dangerous: bool = False, on_run=None,
+             provider=None) -> dict:
     config.ensure_dirs()
     client = client or _client(m1_mode)
     suffix = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}"
@@ -106,7 +110,7 @@ def run_task(*, task: str, model: str = "qwen3:4b",
         started = True
 
         allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
-        provider = OllamaProvider(model=model, base_url=base_url)
+        provider = provider or OllamaProvider(model=model, base_url=base_url)
         result = run_agent_task(
             provider=provider,
             executor=_executor(),
@@ -128,7 +132,8 @@ def run_task(*, task: str, model: str = "qwen3:4b",
 def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b",
                 base_url: str = "http://127.0.0.1:11434/v1",
                 m1_mode: str = config.M1_MODE, write: bool = False,
-                max_turns: int = 6, dangerous: bool = False, client=None) -> dict:
+                max_turns: int = 6, dangerous: bool = False, client=None,
+                provider=None) -> dict:
     """审批通过后从 pending 继续；M1 必须已经 resolve_approval(approved)。"""
     client = client or _client(m1_mode)
     allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
@@ -136,7 +141,7 @@ def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b
     try:
         gate = M1ToolGate(client, run_id, approval_id=pending.get("approval_id"))
         loop = AgentLoop(
-            OllamaProvider(model=model, base_url=base_url),
+            provider or OllamaProvider(model=model, base_url=base_url),
             executor=_executor(),
             config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
             tool_gate=gate,
@@ -155,8 +160,12 @@ def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bandi-local-agent")
     parser.add_argument("--task", required=True)
-    parser.add_argument("--model", default="qwen3:4b")
-    parser.add_argument("--base-url", default="http://127.0.0.1:11434/v1")
+    parser.add_argument("--provider", choices=["ollama", "openai"], default="ollama")
+    parser.add_argument("--api-key-env", default="OPENAI_API_KEY",
+                        help="openai provider 的密钥环境变量名")
+    parser.add_argument("--model", default="")
+    parser.add_argument("--base-url", default="")
+    parser.add_argument("--model-timeout", type=float, default=180)
     parser.add_argument("--m1-mode", choices=["stub", "http"], default=config.M1_MODE)
     parser.add_argument("--write", action="store_true", help="允许 fs.write/shell.test/http.get")
     parser.add_argument("--dangerous", action="store_true", help="允许危险工具，但会要求 M1 审批")
@@ -164,10 +173,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget", type=int, default=config.DEFAULT_BUDGET_MICRO_USD)
     args = parser.parse_args(argv)
 
+    model = args.model or ("deepseek-chat" if args.provider == "openai" else "qwen3:4b")
+    base_url = args.base_url or (
+        "https://api.deepseek.com" if args.provider == "openai"
+        else "http://127.0.0.1:11434/v1"
+    )
+    try:
+        provider = build_provider(
+            args.provider, model=model, base_url=base_url,
+            timeout=args.model_timeout, api_key_env=args.api_key_env,
+        )
+    except ProviderError as exc:
+        raise SystemExit(str(exc)) from exc
     output = run_task(
-        task=args.task, model=args.model, base_url=args.base_url,
+        task=args.task, model=model, base_url=base_url,
         m1_mode=args.m1_mode, write=args.write, max_turns=args.max_turns,
-        budget=args.budget, dangerous=args.dangerous,
+        budget=args.budget, dangerous=args.dangerous, provider=provider,
     )
     print(json.dumps(output, ensure_ascii=False, indent=2))
     return int(output.get("exit_code", 1))
