@@ -362,6 +362,14 @@ def test_selfdev_marks_degraded_when_m1_finish_fails(tmp_path):
     assert "m1 finish failed" in result["error"]
 
 
+def test_selfdev_prompt_documents_shell_contract():
+    from bandi.selfdev.agent import SELFDEV_SYSTEM_PROMPT
+
+    assert "shell.test 的工作目录" in SELFDEV_SYSTEM_PROMPT
+    assert "禁止使用 cd" in SELFDEV_SYSTEM_PROMPT
+    assert "测试通过后立即停止调用工具" in SELFDEV_SYSTEM_PROMPT
+
+
 
 
 

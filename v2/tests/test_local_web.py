@@ -425,6 +425,7 @@ def test_develop_receives_configured_provider(tmp_path):
 
     def developer(**kwargs):
         seen["provider"] = kwargs.get("provider")
+        seen["max_turns"] = kwargs.get("max_turns")
         return fake_developer(**kwargs)
 
     service = LocalTaskService(
@@ -436,6 +437,7 @@ def test_develop_receives_configured_provider(tmp_path):
         done = wait_done(service, record["id"])
         assert done["status"] == "succeeded"
         assert seen["provider"] is provider
+        assert seen["max_turns"] >= 16
         health = service.health()
         assert health["provider"] == "openai"
         assert health["model_ready"] is True
