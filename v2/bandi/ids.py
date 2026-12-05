@@ -57,6 +57,25 @@ def run_id(now_ms: int | None = None, randomness: bytes | None = None) -> str:
     return "run-" + ulid(now_ms, randomness)[-16:]
 
 
+def parse_run_id(value: str) -> bytes:
+    """解析 20 字符 run ID（run- 前缀 + 16 字符 Crockford Base32），返回 10 字节随机数。
+
+    前缀、长度或字符非法抛 ValueError。
+    """
+    if not isinstance(value, str):
+        raise ValueError("value must be a string")
+    if len(value) != 20:
+        raise ValueError("run ID must be exactly 20 characters")
+    if not value.startswith("run-"):
+        raise ValueError("run ID must start with 'run-'")
+    body = value[4:]
+    for ch in body:
+        if ch not in CROCKFORD:
+            raise ValueError(f"invalid run ID character: {ch!r}")
+    random_value = _decode(body)
+    return random_value.to_bytes(10, "big")
+
+
 def approval_id(now_ms: int | None = None, randomness: bytes | None = None) -> str:
     return "apv-" + ulid(now_ms, randomness)[-16:]
 

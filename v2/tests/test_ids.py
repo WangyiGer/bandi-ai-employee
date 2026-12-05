@@ -4,7 +4,14 @@ import re
 
 import pytest
 
-from bandi.ids import approval_id, dispatch_id, parse_ulid, run_id, ulid
+from bandi.ids import (
+    approval_id,
+    dispatch_id,
+    parse_run_id,
+    parse_ulid,
+    run_id,
+    ulid,
+)
 
 
 def test_ulid_length_and_alphabet():
@@ -58,3 +65,47 @@ def test_parse_ulid_invalid_characters():
         parse_ulid("0" * 25 + "!")
     with pytest.raises(ValueError):
         parse_ulid("0" * 25 + "a")
+
+
+def test_parse_run_id_roundtrip():
+    randomness = bytes(range(10))
+    value = run_id(now_ms=0, randomness=randomness)
+    assert len(value) == 20
+    assert value.startswith("run-")
+    assert parse_run_id(value) == randomness
+
+
+def test_parse_run_id_roundtrip_zero():
+    value = run_id(now_ms=0, randomness=b"\x00" * 10)
+    assert value == "run-" + "0" * 16
+    assert parse_run_id(value) == b"\x00" * 10
+
+
+def test_parse_run_id_prefix_error():
+    with pytest.raises(ValueError):
+        parse_run_id("apv-" + "0" * 16)
+    with pytest.raises(ValueError):
+        parse_run_id("run" + "0" * 16)
+    with pytest.raises(ValueError):
+        parse_run_id("RUN-" + "0" * 16)
+
+
+def test_parse_run_id_length_error():
+    with pytest.raises(ValueError):
+        parse_run_id("run-" + "0" * 15)
+    with pytest.raises(ValueError):
+        parse_run_id("run-" + "0" * 17)
+    with pytest.raises(ValueError):
+        parse_run_id("run-")
+    with pytest.raises(ValueError):
+        parse_run_id("run-" + "0" * 16 + "x")
+
+
+def test_parse_run_id_invalid_characters():
+    for bad in ("I", "L", "O", "U"):
+        with pytest.raises(ValueError):
+            parse_run_id("run-" + "0" * 15 + bad)
+    with pytest.raises(ValueError):
+        parse_run_id("run-" + "0" * 15 + "!")
+    with pytest.raises(ValueError):
+        parse_run_id("run-" + "0" * 15 + "a")
