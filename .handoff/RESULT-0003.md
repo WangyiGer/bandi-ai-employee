@@ -15,9 +15,11 @@
 
 | 项 | 结果 |
 |---|---|
-| Python pytest | 187 passed |
+| Python pytest | 188 passed |
 | 真实模型 | 本机 Ollama `qwen3:4b` 完成只读任务：`fs.read` 1 次、`succeeded` |
 | 真实审批 | `fs.delete` 首次 `waiting_approval`；通过审批后 `resume()` → `succeeded`，文件已删除 |
+| Web 审批全链路 | `POST /api/tasks` → `waiting_approval`；`POST .../approve` → `succeeded`，attempt 1 条，文件已删除 |
+| 重启持久化 | 服务重启后同一任务仍为 `succeeded`，attempt 记录保留 |
 | 本地 Web | `GET /api/health` → `mode=local`；`POST /api/tasks` → 轮询 `succeeded` |
 | policy | 5/5 |
 | runtime | 4/4 |

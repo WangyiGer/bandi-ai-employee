@@ -54,6 +54,7 @@ def _output(client, run_id: str, result) -> dict:
         "content": result.final_content,
         "attempts": result.attempts,
         "usage": result.to_dict()["usage"],
+        "error": result.error,
         "exit_code": 0 if result.outcome == "succeeded" else 1,
     }
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from bandi.worker.loop import AgentConfig, AgentLoop
+from bandi.worker.loop import AgentConfig, AgentLoop, default_system_prompt
 from bandi.worker.providers.base import ProviderError, ProviderResponse, ToolCall, Usage
 from bandi.worker.tools.executor import ToolResult
 
@@ -31,6 +31,13 @@ class FakeExecutor:
 
 def response(content="", calls=None, cost=0):
     return ProviderResponse(content=content, tool_calls=calls or [], usage=Usage(cost_micro_usd=cost))
+
+
+def test_system_prompt_allows_requesting_approval():
+    prompt = default_system_prompt({"allow": ["."]})
+    assert "M1 审批" in prompt
+    assert "approval_required" in prompt
+    assert "没有审批时不要调用" not in prompt
 
 
 def test_completed_after_tool_call(tmp_path):
