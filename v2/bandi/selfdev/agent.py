@@ -119,18 +119,45 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
         )
         config_ = AgentConfig(max_turns=max_turns, system_prompt=SELFDEV_SYSTEM_PROMPT,
                               allowed_tools=set(SELFDEV_TOOLS))
-        result = run_agent_task(
-            provider=provider, executor=executor, client=client, run_id=run_id,
-            task_text=prompt,
-            boundary={"allow": ["."], "deny": [".git", "var", ".env"]},
-            config=config_,
-        )
+
+        def run_agent(prompt_text: str):
+            return run_agent_task(
+                provider=provider, executor=executor, client=client, run_id=run_id,
+                task_text=prompt_text,
+                boundary={"allow": ["."], "deny": [".git", "var", ".env"]},
+                config=config_,
+            )
+
+        result = run_agent(prompt)
         if result.reason_kind == "approval_required":
             client.cancel_run(run_id, f"cancel-{run_id}", reason="selfdev_approval_not_supported")
             run_closed = True
             raise SelfDevError("自开发只允许安全工具，不应触发审批；已取消 M1 run")
 
         changes = capture_changes(worktree, output_dir=run_dir)
+        if result.outcome == "succeeded" and not changes.changed_files:
+            # 小模型有时只读文件或只输出代码块，不会主动写入。给它一次明确的纠正轮，
+            # 避免把“能生成代码但没落盘”误判成整个流程不可用。
+            first = result
+            repair_prompt = (
+                f"需求：{text}\n\n工作区：{worktree}\n"
+                "你上一轮没有向工作区写入任何文件：要么只读取了文件，要么只在回答里贴了代码。"
+                "这是无效的。现在必须立即调用 fs.write 写入最小、可测试的改动，"
+                "不要输出 {\"tool_calls\": ...} 文本，不要等待用户，也不要重复读取已经读过的文件。"
+                "写完后再运行相关测试。"
+            )
+            result = run_agent(repair_prompt)
+            if result.reason_kind == "approval_required":
+                client.cancel_run(run_id, f"cancel-{run_id}", reason="selfdev_approval_not_supported")
+                run_closed = True
+                raise SelfDevError("自开发只允许安全工具，不应触发审批；已取消 M1 run")
+            result.usage.prompt_tokens += first.usage.prompt_tokens
+            result.usage.completion_tokens += first.usage.completion_tokens
+            result.usage.cost_micro_usd += first.usage.cost_micro_usd
+            result.events = list(first.events) + [
+                {"type": "retry", "reason": "no_file_changes"}
+            ] + list(result.events)
+            changes = capture_changes(worktree, output_dir=run_dir)
         if changes.changed_files:
             report = reviewer(worktree, run_tests=run_tests, timeout=timeout)
         else:

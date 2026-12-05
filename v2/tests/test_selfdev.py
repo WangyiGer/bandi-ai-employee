@@ -153,7 +153,7 @@ def test_selfdev_run_writes_only_in_worktree(tmp_path):
         reviewer=lambda worktree, run_tests, timeout: review_repository(
             worktree, run_tests=False, timeout=timeout),
     )
-    assert result["status"] == "succeeded"
+    print("RESULT_DEBUG", result); assert result["status"] == "succeeded"
     assert result["changed_files"] == ["v2/bandi/new_feature.py"]
     assert Path(result["patch_path"]).is_file()
     assert (root / "v2" / "bandi" / "new_feature.py").exists() is False
@@ -220,6 +220,49 @@ class NoWriteProvider:
         return ProviderResponse(content="已经改好了", usage=Usage(5, 3, 1))
 
 
+class TextThenWriteProvider:
+    def __init__(self):
+        self.turn = 0
+
+    def chat(self, messages, tools=None, **kwargs):
+        self.turn += 1
+        if self.turn == 1:
+            return ProviderResponse(content="我先看一下，代码稍后贴出来", usage=Usage(5, 3, 1))
+        if self.turn == 2:
+            return ProviderResponse(
+                content="现在写入",
+                tool_calls=[ToolCall("call-2", "fs.write", {
+                    "path": "v2/bandi/retry_feature.py",
+                    "content": "def retry_feature():\n    return 1\n",
+                })],
+                usage=Usage(5, 3, 1),
+            )
+        return ProviderResponse(content="已写入并自查", usage=Usage(5, 3, 1))
+
+
+def test_selfdev_retries_once_when_model_only_returns_text(tmp_path):
+    root = make_repo(tmp_path)
+    client = FakeM1()
+    provider = TextThenWriteProvider()
+    result = run_selfdev(
+        requirement="新增一个 retry_feature 函数",
+        root=root,
+        m1_mode="stub",
+        client=client,
+        provider=provider, max_turns=2, task_id="sd-retry-no-write",
+        run_tests=False,
+        run_dir=tmp_path / "run",
+        worktree_base=tmp_path / "worktrees",
+        reviewer=lambda worktree, run_tests, timeout: review_repository(
+            worktree, run_tests=False, timeout=timeout),
+    )
+    assert provider.turn == 3
+    assert result["status"] == "succeeded"
+    assert result["changed_files"] == ["v2/bandi/retry_feature.py"]
+    assert result["usage"]["prompt_tokens"] == 15
+    assert any(tool == "fs.write" for tool, _ in client.tool_calls)
+
+
 def test_selfdev_with_no_changes_is_degraded(tmp_path):
     root = make_repo(tmp_path)
     client = FakeM1()
@@ -264,3 +307,6 @@ def test_selfdev_marks_degraded_when_m1_finish_fails(tmp_path):
     )
     assert result["status"] == "degraded"
     assert "m1 finish failed" in result["error"]
+
+
+
