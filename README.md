@@ -25,7 +25,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   179 条 pytest
+│  ├─ tests/                   180 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -51,7 +51,7 @@ E:\Ai员工
 # Java：77 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：179 条 pytest
+# Python：180 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -106,6 +106,23 @@ python -m pip install -r .\v2\requirements.txt
 DeepSeek 变量：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`BANDI_MODEL_MAX_TURNS`、`BANDI_MODEL_TIMEOUT_SEC`、`BANDI_MODEL_MAX_COST_MICRO_USD`。
 
 真实值只放环境变量，不写入仓库。当前代码的离线测试覆盖发送体、长连接回调、DeepSeek 响应解析、工具边界与审批；真实租户/真实模型 E2E 仍需按 `docs/05-环境与凭证清单.md` 提供凭证后执行。
+
+### 3.8 本机 Ollama 真实 Agent（无飞书 / 无云端 key）
+
+本机已安装 Ollama 时，可以不申请飞书应用、不充值云端模型，先跑真实“模型 → 工具 → 回执”闭环：
+
+```powershell
+# 确认 Ollama 已启动，模型已拉取
+ollama list
+
+cd E:\Ai员工
+$env:PYTHONPATH = "E:\Ai员工\v2"
+python -m bandi.local_agent --task "读取 README.md，用一句话说明这个项目是什么。只读，不要修改任何文件。"
+```
+
+默认只读（`fs.read/fs.list/git.status`）。需要改文件或跑测试时显式加 `--write`；危险工具仍要求 M1 审批。当前本机验证模型为 `qwen3:4b`，支持 OpenAI 兼容 tools 协议。
+
+常用参数：`--model qwen3:4b`、`--base-url http://127.0.0.1:11434/v1`、`--m1-mode stub|http`、`--max-turns 6`。
 
 ## 4. 关键设计
 
@@ -163,7 +180,7 @@ DeepSeek 变量：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 77 tests, 0 failures, 0 errors |
-| Python pytest | 179 passed（当前工作区，含 M1/M2/M3/M4 离线测试） |
+| Python pytest | 180 passed（当前工作区，含本机 Ollama 与 M1/M2/M3/M4 离线测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
