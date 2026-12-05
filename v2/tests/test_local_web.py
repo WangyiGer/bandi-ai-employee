@@ -89,6 +89,18 @@ def test_service_rejects_empty_task(tmp_path):
         service.close()
 
 
+def test_health_reports_unreachable_model(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db",
+                               base_url="http://127.0.0.1:1/v1")
+    try:
+        health = service.health()
+        assert health["status"] == "degraded"
+        assert health["model_ready"] is False
+        assert "URLError" in health["dependency_error"] or "Connection" in health["dependency_error"]
+    finally:
+        service.close()
+
+
 def test_http_health_and_submit(tmp_path):
     service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
     server = make_server(0, service)

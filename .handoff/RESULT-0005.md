@@ -2,10 +2,11 @@
 
 ## 改动文件
 
-- `v2/bandi/local_web.py`：启动时按 M1 状态恢复任务；running/created run 用 `finish(failed)` 收尾；实现 `run_id` 早期持久化。
+- `v2/bandi/local_web.py`：启动时按 M1 状态恢复任务；running/created run 用 `finish(failed)` 收尾；实现 `run_id` 早期持久化；健康页探测模型与 M1。
 - `v2/bandi/local_agent.py`：`run_task` 支持 `on_run` 回调，创建 M1 run 后立即回写任务。
-- `v2/tests/test_local_web.py`：新增等待审批保留、running 收尾、created 收尾、早期 run_id 回调测试。
-- `README.md`、`docs/01`、`docs/04`、`docs/07`：同步恢复行为与 193 tests。
+- `v2/bandi/web/index.html`：健康条显示模型/M1 是否可达，而不是固定“在线”。
+- `v2/tests/test_local_web.py`：新增等待审批保留、running 收尾、created 收尾、早期 run_id 回调、模型不可达健康测试。
+- `README.md`、`docs/01`、`docs/04`、`docs/07`：同步恢复行为与 194 tests。
 
 ## 真实演练
 
@@ -36,7 +37,7 @@
 
 | 项 | 结果 |
 |---|---|
-| Python pytest | 193 passed |
+| Python pytest | 194 passed |
 | 等待审批强杀恢复 | `waiting_approval -> succeeded`，文件删除 |
 | 运行中强杀恢复 | `failed`，预算释放 |
 | outcome_unknown | 任务/M1 均 `outcome_unknown`，预算释放 |

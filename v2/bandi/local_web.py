@@ -13,6 +13,9 @@ import argparse
 import json
 import sqlite3
 import threading
+import time
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -141,6 +144,7 @@ class LocalTaskService:
         self.store = TaskStore(path)
         self.client = client or make_client(m1_mode)
         self.recovery = self._recover_interrupted()
+        self._dependency_cache: tuple[float, dict] = (0.0, {})
 
     def _recover_interrupted(self) -> dict:
         """重启后只读 M1 状态；不自动重跑可能已经产生副作用的 run。"""
@@ -324,10 +328,46 @@ class LocalTaskService:
         with self._lock:
             return self.store.get(task_id)
 
+    def _dependencies(self) -> dict:
+        """短缓存探测模型与 M1；健康页不应在依赖掉线时仍显示 ok。"""
+        now = time.monotonic()
+        timestamp, cached = self._dependency_cache
+        if cached and now - timestamp < 3:
+            return cached
+        model_ready = False
+        model_error = ""
+        try:
+            request = urllib.request.Request(
+                self.base_url.rstrip("/") + "/models",
+                headers={"Accept": "application/json"})
+            with urllib.request.urlopen(request, timeout=2) as response:
+                model_ready = 200 <= int(getattr(response, "status", 0)) < 300
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            model_error = f"{type(exc).__name__}: {exc}"
+        m1_ready = None
+        m1_error = ""
+        if self.m1_mode == "http":
+            try:
+                probe = getattr(self.client, "health", None)
+                if callable(probe):
+                    m1_ready = str(probe().get("status") or "") == "ok"
+                else:
+                    m1_ready = None
+            except Exception as exc:  # noqa: BLE001
+                m1_ready = False
+                m1_error = f"{type(exc).__name__}: {exc}"
+        result = {"model_ready": model_ready, "m1_ready": m1_ready,
+                  "dependency_error": "; ".join(part for part in (model_error, m1_error) if part)}
+        self._dependency_cache = (now, result)
+        return result
+
     def health(self) -> dict:
-        return {"status": "ok", "mode": "local", "model": self.model,
-                "m1_mode": self.m1_mode, "service": "bandi-local-web",
-                "recovered": self.recovery.get("count", 0)}
+        dependencies = self._dependencies()
+        degraded = not dependencies["model_ready"] or dependencies["m1_ready"] is False
+        return {"status": "degraded" if degraded else "ok", "mode": "local",
+                "model": self.model, "m1_mode": self.m1_mode,
+                "service": "bandi-local-web", "recovered": self.recovery.get("count", 0),
+                **dependencies}
 
     def close(self) -> None:
         self.store.close()

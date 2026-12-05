@@ -25,7 +25,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   193 条 pytest
+│  ├─ tests/                   194 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -51,7 +51,7 @@ E:\Ai员工
 # Java：77 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：193 条 pytest
+# Python：194 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -150,6 +150,7 @@ python -m bandi.local_web --port 18888 --m1-mode http
 - 危险工具默认关闭；勾选“危险工具（需审批）”后，详情页会出现“通过/拒绝”，通过后从 `AgentLoop` 挂起点继续执行。
 - 危险任务自动使用 M1 tier 2；M1 侧审批记录落 `var/m1/m1.db`，Web/M1 都重启后仍能审批。
 - 任务刚创建就把 `run_id` 写入 SQLite；Web 启动时会核对 M1：`waiting_approval` 保留，终态同步，`running/created` 用 `finish(failed)` 收尾，有未回执 attempt 的落 `outcome_unknown`，不会自动重试。
+- `/api/health` 会探测 Ollama 与 M1；依赖掉线时返回 `degraded`，页面健康条显示“模型不可达 / M1 不可达”，不再固定显示在线。
 
 安全边界：只监听 `127.0.0.1`，没有公网入口、没有登录体系，适合单机开发/验收；多人使用应换成正式 Web 控制台或接回飞书。
 
@@ -209,7 +210,7 @@ python -m bandi.local_web --port 18888 --m1-mode http
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 77 tests, 0 failures, 0 errors |
-| Python pytest | 193 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复与强杀恢复测试） |
+| Python pytest | 194 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复与强杀恢复测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |

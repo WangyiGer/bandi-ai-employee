@@ -208,7 +208,11 @@
     async function loadHealth() {
       try {
         const health = await api("/api/health");
-        $("health").textContent = `${health.model} · ${health.m1_mode} · 在线`;
+        const model = health.model_ready ? "模型就绪" : "模型不可达";
+        const m1 = health.m1_mode === "http"
+          ? (health.m1_ready ? "M1 就绪" : "M1 不可达")
+          : "M1 stub";
+        $("health").textContent = `${health.model} · ${model} · ${m1}`;
       } catch (error) {
         $("health").textContent = "离线";
       }
