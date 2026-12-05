@@ -52,6 +52,20 @@ def test_bad_tool_arguments():
         provider.chat([{"role": "user", "content": "x"}])
 
 
+def test_http_timeout_is_provider_error(monkeypatch):
+    from bandi.worker.providers import deepseek
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(deepseek.urllib.request, "urlopen", timeout)
+    provider = DeepSeekProvider("sk-test", http_post=None)
+    with pytest.raises(ProviderError) as caught:
+        provider.chat([{"role": "user", "content": "x"}])
+    assert caught.value.retryable is True
+    assert "timed out" in str(caught.value)
+
+
 def test_base_url_with_v1():
     provider = DeepSeekProvider("sk-test", base_url="https://example.test/v1",
                                 http_post=lambda *args: {"choices": []})

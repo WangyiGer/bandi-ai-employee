@@ -11,9 +11,11 @@ class FakeProvider:
     def __init__(self, responses):
         self.responses = list(responses)
         self.calls = 0
+        self.seen = []
 
     def chat(self, messages, tools=None, **kwargs):
         self.calls += 1
+        self.seen.append([dict(item) for item in messages])
         item = self.responses.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -53,6 +55,28 @@ def test_completed_after_tool_call(tmp_path):
     assert executor.calls[0][0] == "fs.read"
     assert result.attempts[0]["tool"] == "fs.read"
     assert result.final_content == "完成"
+
+
+def test_tool_output_is_trimmed_to_history_budget():
+    class BigExecutor(FakeExecutor):
+        def execute(self, tool, args=None, approval_id=None):
+            return ToolResult(tool, True, output="x" * 10_000)
+
+    provider = FakeProvider([
+        response("读", [ToolCall("c1", "fs.read", {"path": "a.txt"})]),
+        response("完成"),
+    ])
+    loop = AgentLoop(
+        provider,
+        executor=BigExecutor(),
+        config=AgentConfig(max_turns=2, max_output_chars=5_000, max_history_chars=2_000),
+    )
+    result = loop.run("读 a.txt")
+    assert result.reason_kind == "completed"
+    tool_messages = [item for item in provider.seen[1] if item.get("role") == "tool"]
+    assert tool_messages
+    assert "truncated to fit context budget" in tool_messages[0]["content"]
+    assert len(tool_messages[0]["content"]) < 2_100
 
 
 def test_max_turns():
@@ -96,6 +120,14 @@ def test_provider_error_maps_to_failed():
     result = loop.run("x")
     assert result.reason_kind == "provider_error"
     assert result.outcome == "failed"
+
+
+def test_unknown_provider_exception_maps_to_failed():
+    loop = AgentLoop(FakeProvider([RuntimeError("socket gone")]), executor=FakeExecutor())
+    result = loop.run("x")
+    assert result.reason_kind == "provider_error"
+    assert result.outcome == "failed"
+    assert "RuntimeError" in result.error
 
 
 def test_tool_gate_attempt_no_is_recorded():

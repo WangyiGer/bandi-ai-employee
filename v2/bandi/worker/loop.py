@@ -36,7 +36,8 @@ def default_system_prompt(boundary: dict[str, Any] | None = None) -> str:
 class AgentConfig:
     max_turns: int = 8
     max_cost_micro_usd: int = 300_000
-    max_output_chars: int = 20_000
+    max_output_chars: int = 8_000
+    max_history_chars: int = 12_000
     system_prompt: str = ""
     allowed_tools: set[str] | None = None
 
@@ -122,6 +123,32 @@ class AgentLoop:
             schemas=tool_schemas(self.config.allowed_tools),
         )
 
+    def _trim_history(self, messages: list[dict[str, Any]]) -> None:
+        """把最旧的工具输出压到上下文预算内，保持 assistant/tool 配对完整。"""
+        limit = int(self.config.max_history_chars or 0)
+        if limit <= 0:
+            return
+
+        def size(message: dict[str, Any]) -> int:
+            content = str(message.get("content") or "")
+            calls = json.dumps(message.get("tool_calls") or [], ensure_ascii=False)
+            return len(content) + len(calls)
+
+        total = sum(size(message) for message in messages)
+        if total <= limit:
+            return
+        for message in messages[2:]:
+            if total <= limit:
+                break
+            if message.get("role") != "tool":
+                continue
+            content = str(message.get("content") or "")
+            keep = max(0, len(content) - (total - limit))
+            if keep >= len(content):
+                continue
+            message["content"] = content[:keep] + "\n[truncated to fit context budget]"
+            total = sum(size(item) for item in messages)
+
     def _loop(self, messages: list[dict[str, Any]], *, start_turn: int,
               events: list[dict[str, Any]], attempts: list[dict[str, Any]],
               usage: Usage, schemas: list[dict[str, Any]]) -> AgentRunResult:
@@ -132,6 +159,11 @@ class AgentLoop:
                 events.append({"type": "error", "message": str(exc)})
                 return self._result("provider_error", events=events, attempts=attempts,
                                     usage=usage, error=str(exc))
+            except Exception as exc:  # noqa: BLE001 - provider 边界必须结构化失败
+                message = f"provider error: {type(exc).__name__}: {exc}"
+                events.append({"type": "error", "message": message})
+                return self._result("provider_error", events=events, attempts=attempts,
+                                    usage=usage, error=message)
             usage.prompt_tokens += response.usage.prompt_tokens
             usage.completion_tokens += response.usage.completion_tokens
             usage.cost_micro_usd += response.usage.cost_micro_usd
@@ -169,6 +201,7 @@ class AgentLoop:
                     "tool_call_id": call.call_id,
                     "content": json.dumps(result, ensure_ascii=False)[: self.config.max_output_chars],
                 })
+                self._trim_history(messages)
 
         events.append({"type": "turn_end", "reason": {"kind": "max_turns"}})
         return self._result("max_turns", events=events, attempts=attempts,

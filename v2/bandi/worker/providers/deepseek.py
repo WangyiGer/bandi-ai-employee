@@ -30,6 +30,12 @@ def _default_http_post(url: str, headers: dict[str, str], payload: dict[str, Any
                             retryable=exc.code in (429, 500, 502, 503, 504)) from exc
     except urllib.error.URLError as exc:
         raise ProviderError(f"model network error: {exc.reason}", retryable=True) from exc
+    except TimeoutError as exc:
+        raise ProviderError(f"model request timed out after {timeout:g}s",
+                            retryable=True) from exc
+    except OSError as exc:
+        raise ProviderError(f"model network error: {type(exc).__name__}: {exc}",
+                            retryable=True) from exc
     try:
         value = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
