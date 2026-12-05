@@ -7,6 +7,7 @@ import pytest
 from bandi.ids import (
     approval_id,
     dispatch_id,
+    parse_approval_id,
     parse_run_id,
     parse_ulid,
     run_id,
@@ -109,3 +110,47 @@ def test_parse_run_id_invalid_characters():
         parse_run_id("run-" + "0" * 15 + "!")
     with pytest.raises(ValueError):
         parse_run_id("run-" + "0" * 15 + "a")
+
+
+def test_parse_approval_id_roundtrip():
+    randomness = bytes(range(10))
+    value = approval_id(now_ms=0, randomness=randomness)
+    assert len(value) == 20
+    assert value.startswith("apv-")
+    assert parse_approval_id(value) == randomness
+
+
+def test_parse_approval_id_roundtrip_zero():
+    value = approval_id(now_ms=0, randomness=b"\x00" * 10)
+    assert value == "apv-" + "0" * 16
+    assert parse_approval_id(value) == b"\x00" * 10
+
+
+def test_parse_approval_id_prefix_error():
+    with pytest.raises(ValueError):
+        parse_approval_id("run-" + "0" * 16)
+    with pytest.raises(ValueError):
+        parse_approval_id("apv" + "0" * 16)
+    with pytest.raises(ValueError):
+        parse_approval_id("APV-" + "0" * 16)
+
+
+def test_parse_approval_id_length_error():
+    with pytest.raises(ValueError):
+        parse_approval_id("apv-" + "0" * 15)
+    with pytest.raises(ValueError):
+        parse_approval_id("apv-" + "0" * 17)
+    with pytest.raises(ValueError):
+        parse_approval_id("apv-")
+    with pytest.raises(ValueError):
+        parse_approval_id("apv-" + "0" * 16 + "x")
+
+
+def test_parse_approval_id_invalid_characters():
+    for bad in ("I", "L", "O", "U"):
+        with pytest.raises(ValueError):
+            parse_approval_id("apv-" + "0" * 15 + bad)
+    with pytest.raises(ValueError):
+        parse_approval_id("apv-" + "0" * 15 + "!")
+    with pytest.raises(ValueError):
+        parse_approval_id("apv-" + "0" * 15 + "a")
