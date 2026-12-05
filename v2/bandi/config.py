@@ -14,6 +14,20 @@ M1_URL = os.environ.get("BANDI_M1_URL", "http://127.0.0.1:18080")
 M1_MODE = os.environ.get("BANDI_M1_MODE", "stub")
 M1_TIMEOUT = float(os.environ.get("BANDI_M1_TIMEOUT", "15"))
 
+FEISHU_APP_ID = os.environ.get("FEISHU_APP_ID", "")
+FEISHU_APP_SECRET = os.environ.get("FEISHU_APP_SECRET", "")
+FEISHU_DOMAIN = os.environ.get("FEISHU_DOMAIN", "https://open.feishu.cn")
+FEISHU_ENCRYPT_KEY = os.environ.get("FEISHU_ENCRYPT_KEY", "")
+FEISHU_VERIFICATION_TOKEN = os.environ.get("FEISHU_VERIFICATION_TOKEN", "")
+FEISHU_RECEIVE_ID_TYPE = os.environ.get("FEISHU_RECEIVE_ID_TYPE", "")
+FEISHU_LOG_LEVEL = os.environ.get("FEISHU_LOG_LEVEL", "INFO")
+FEISHU_OPERATOR_ALLOWLIST = os.environ.get("FEISHU_OPERATOR_ALLOWLIST", "")
+
+
+def feishu_operator_allowlist() -> set[str]:
+    """允许操作审批卡/派活的 open_id 集合；空集合表示未启用白名单。"""
+    return {item.strip() for item in FEISHU_OPERATOR_ALLOWLIST.split(",") if item.strip()}
+
 GOVERNANCE_DB = VAR / "v2" / "governance.db"
 QUEUE_ROOT = VAR / "v2" / "queue"
 DEDUP_LEDGER = VAR / "v2" / "ledger" / "feishu-events.jsonl"

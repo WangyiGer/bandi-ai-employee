@@ -147,6 +147,11 @@ class FeishuGateway:
         return ""
 
     def run_long_connection(self) -> None:
+        transport = getattr(self.outbox, "transport", None)
+        runner = getattr(transport, "run_long_connection", None)
+        if callable(runner):
+            runner(self)
+            return
         raise NotWiredError(
             "lark-oapi long connection is not wired in this restoration; "
             "use handle_message_event() with captured events"

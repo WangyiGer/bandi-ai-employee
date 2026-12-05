@@ -134,3 +134,19 @@ def test_long_connection_is_explicitly_not_wired(tmp_path):
     gateway, _, _, _, _, _ = build(tmp_path)
     with pytest.raises(NotWiredError):
         gateway.run_long_connection()
+
+
+def test_long_connection_delegates_to_real_transport(tmp_path):
+    gateway, _, _, _, _, _ = build(tmp_path)
+
+    class Runner:
+        def __init__(self):
+            self.called_with = None
+
+        def run_long_connection(self, target):
+            self.called_with = target
+
+    runner = Runner()
+    gateway.outbox.transport = runner
+    gateway.run_long_connection()
+    assert runner.called_with is gateway

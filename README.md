@@ -25,7 +25,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   131 条 pytest
+│  ├─ tests/                   170 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -51,7 +51,7 @@ E:\Ai员工
 # Java：77 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：131 条 pytest
+# Python：170 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -93,6 +93,19 @@ python .\console\readonly_console.py --gui           # tkinter 只读窗口
 ```
 
 控制台只有 GET 和文件读取，没有写入口；这是对 Tauri 控制台“只读”语义的复刻。
+
+### 3.7 真实飞书 / 真实模型（可选）
+
+先安装锁定依赖：
+
+```powershell
+python -m pip install -r .\v2\requirements.txt
+```
+
+飞书变量：`FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_DOMAIN`、`FEISHU_ENCRYPT_KEY`、`FEISHU_VERIFICATION_TOKEN`、`FEISHU_RECEIVE_ID_TYPE`、`FEISHU_OPERATOR_ALLOWLIST`。
+DeepSeek 变量：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`BANDI_MODEL_MAX_TURNS`、`BANDI_MODEL_TIMEOUT_SEC`、`BANDI_MODEL_MAX_COST_MICRO_USD`。
+
+真实值只放环境变量，不写入仓库。当前代码的离线测试覆盖发送体、长连接回调、DeepSeek 响应解析、工具边界与审批；真实租户/真实模型 E2E 仍需按 `docs/05-环境与凭证清单.md` 提供凭证后执行。
 
 ## 4. 关键设计
 
@@ -140,16 +153,17 @@ python .\console\readonly_console.py --gui           # tkinter 只读窗口
 2. **11 条合法边替代文档的 9 条**：否则 `degraded` 与 `outcome_unknown -> cancelled` 不可达。
 3. **`GET /runs` 故意 404**：不返回空列表，避免调用方把“没查到”当“没有任务”导致重复执行。
 4. **Tauri -> tkinter 只读控制台**：环境没有 Rust 工具链；保留“只读、无写入口”的语义。
-5. **飞书长连接未接线**：`LarkTransport` 懒加载 `lark-oapi`，缺依赖/凭据时抛 `NotWiredError`；本地用 `FakeTransport` 跑闭环。
-6. **DeepSeek / 真实 headless Agent 未接线**：worker 用确定性 scenario 产出 JSONL，验证 turn_end 判定与调度闭环；真实模型适配点集中在 `worker/runtime.py`。
+5. **飞书真实租户未验收**：`LarkTransport.send_card` 与 `LarkLongConnection` 已接 `lark-oapi 1.9.0`，但当前没有 `FEISHU_APP_ID/SECRET`、测试群和审批人；缺依赖/凭据仍抛 `NotWiredError`，本地用 `FakeTransport` 跑闭环。
+6. **DeepSeek 真实调用未验收**：`DeepSeekProvider`（OpenAI 兼容 `/chat/completions`）、受控 `ToolExecutor`、`AgentLoop` 已实现，但当前没有 `DEEPSEEK_API_KEY`；测试用注入的 `http_post`/fake provider，不访问外网。
 7. **默认 `BANDI_M1_MODE=stub`**：测试不会误连真控制面；连真 M1 必须显式 `BANDI_M1_MODE=http`。
+8. **`mail.send` / `db.drop` 只做受控 stub**：v1 保留 M1 审批链与审计，但不接真实邮件/数据库凭据。
 
 ## 6. 验收基线
 
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 77 tests, 0 failures, 0 errors |
-| Python pytest | 131 passed |
+| Python pytest | 170 passed（当前工作区，含 M1/M2 适配器离线测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |

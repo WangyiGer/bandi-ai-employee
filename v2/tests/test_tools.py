@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from bandi.worker.tools.executor import ToolExecutor
+
+
+def make_executor(tmp_path: Path, **kwargs):
+    (tmp_path / "allowed").mkdir()
+    (tmp_path / "denied").mkdir()
+    (tmp_path / "allowed" / "a.txt").write_text("hello", encoding="utf-8")
+    return ToolExecutor(tmp_path, allow=["allowed", "denied"], deny=["denied"], **kwargs)
+
+
+def test_fs_read_and_list(tmp_path):
+    executor = make_executor(tmp_path)
+    read = executor.execute("fs.read", {"path": "allowed/a.txt"})
+    assert read.ok and read.output == "hello"
+    listing = executor.execute("fs.list", {"path": "allowed"})
+    assert listing.ok and "a.txt" in listing.output
+
+
+def test_fs_write(tmp_path):
+    executor = make_executor(tmp_path)
+    result = executor.execute("fs.write", {"path": "allowed/b.txt", "content": "世界"})
+    assert result.ok
+    assert (tmp_path / "allowed" / "b.txt").read_text(encoding="utf-8") == "世界"
+
+
+def test_path_traversal_blocked(tmp_path):
+    executor = make_executor(tmp_path)
+    result = executor.execute("fs.read", {"path": "../outside.txt"})
+    assert not result.ok
+    assert "escapes" in result.error
+
+
+def test_deny_boundary(tmp_path):
+    executor = make_executor(tmp_path)
+    result = executor.execute("fs.read", {"path": "denied/x.txt"})
+    assert not result.ok
+    assert "denied" in result.error
+
+
+def test_fs_delete_requires_approval(tmp_path):
+    executor = make_executor(tmp_path)
+    result = executor.execute("fs.delete", {"path": "allowed/a.txt"})
+    assert not result.ok
+    assert "approval" in result.error
+    approved = executor.execute("fs.delete", {"path": "allowed/a.txt"}, approval_id="apv-1")
+    assert approved.ok
+    assert not (tmp_path / "allowed" / "a.txt").exists()
+
+
+def test_shell_test_allowed_and_output(tmp_path):
+    executor = make_executor(tmp_path)
+    result = executor.execute("shell.test", {"command": ["python", "-c", "print(42)"]})
+    assert result.ok
+    assert "42" in result.output
+
+
+def test_shell_metacharacters_blocked(tmp_path):
+    executor = make_executor(tmp_path)
+    result = executor.execute("shell.test", {"command": "python -c \"print(1)\"; echo hacked"})
+    assert not result.ok
+    assert "metacharacters" in result.error
+
+
+def test_shell_exec_requires_approval(tmp_path):
+    executor = make_executor(tmp_path)
+    result = executor.execute("shell.exec", {"command": "python -c \"print(1)\""})
+    assert not result.ok
+    assert "approval" in result.error
+
+
+def test_http_requires_allowlist(tmp_path):
+    executor = make_executor(tmp_path)
+    result = executor.execute("http.get", {"url": "https://example.com"})
+    assert not result.ok
+    assert "allowlisted" in result.error
+
+
+def test_http_private_host_blocked(tmp_path):
+    executor = make_executor(tmp_path, http_allow=["127.0.0.1"])
+    result = executor.execute("http.get", {"url": "http://127.0.0.1:1"})
+    assert not result.ok
+    assert "private" in result.error
+
+
+def test_mail_and_db_are_stubs_with_approval(tmp_path):
+    executor = make_executor(tmp_path)
+    mail = executor.execute("mail.send", {"to": "x"}, approval_id="apv-1")
+    db = executor.execute("db.drop", {"name": "x"}, approval_id="apv-2")
+    assert mail.ok and mail.metadata["stub"] is True
+    assert db.ok and db.metadata["stub"] is True
+
+
+def test_unknown_tool(tmp_path):
+    result = make_executor(tmp_path).execute("nope", {})
+    assert not result.ok
+    assert "unknown tool" in result.error

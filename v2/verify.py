@@ -231,7 +231,8 @@ def policy_checks() -> list[dict]:
 
     offenders = []
     for path in _read_tree(ROOT / "v2" / "bandi", ".py"):
-        if path.name == "m1client.py":
+        relative = path.relative_to(ROOT / "v2" / "bandi").as_posix()
+        if path.name == "m1client.py" or relative.startswith("worker/providers/") or relative.startswith("worker/tools/"):
             continue
         text = path.read_text(encoding="utf-8")
         if re.search(r"urllib\.request|http\.client|requests\.(get|post|put|delete)", text):

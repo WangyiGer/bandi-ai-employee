@@ -1,0 +1,186 @@
+"""真实 Agent loop：模型 -> 工具 -> 回执 -> 下一轮，最终只产出结构化结果。
+
+调度器/worker 运行时可以复用这里的 outcome；M1 仍是工具是否放行的权威。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from .providers.base import Provider, ProviderError, ProviderResponse, Usage
+from .reason import outcome_for_reason
+from .tools.executor import DANGEROUS, ToolExecutor, tool_schemas
+
+ToolGate = Callable[[str, dict[str, Any]], dict[str, Any]]
+
+
+def default_system_prompt(boundary: dict[str, Any] | None = None) -> str:
+    boundary = boundary or {}
+    return (
+        "你是班底（Bandi）的 AI 员工 worker。你只处理当前任务，不能越权。\n"
+        "规则：\n"
+        "1. 只使用提供的工具；不要编造工具结果。\n"
+        "2. 文件操作必须在 boundary allow 内，deny 内一律拒绝。\n"
+        "3. 危险工具（fs.delete/shell.exec/mail.send/db.drop）必须等待审批；"
+        "没有审批时不要调用。\n"
+        "4. 每次工具调用后等待真实回执，再决定下一步。\n"
+        "5. 完成后用简洁中文说明改了什么、测试结果；不要输出 JSONL 之外的协议内容。\n"
+        f"当前 boundary: {json.dumps(boundary, ensure_ascii=False, sort_keys=True)}"
+    )
+
+
+@dataclass
+class AgentConfig:
+    max_turns: int = 8
+    max_cost_micro_usd: int = 300_000
+    max_output_chars: int = 20_000
+    system_prompt: str = ""
+    allowed_tools: set[str] | None = None
+
+
+@dataclass
+class AgentRunResult:
+    reason_kind: str
+    outcome: str
+    known_reason: bool
+    events: list[dict[str, Any]] = field(default_factory=list)
+    attempts: list[dict[str, Any]] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    final_content: str = ""
+    error: str = ""
+    pending: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "reason_kind": self.reason_kind,
+            "outcome": self.outcome,
+            "known_reason": self.known_reason,
+            "events": self.events,
+            "attempts": self.attempts,
+            "usage": {"prompt_tokens": self.usage.prompt_tokens,
+                      "completion_tokens": self.usage.completion_tokens,
+                      "cost_micro_usd": self.usage.cost_micro_usd},
+            "final_content": self.final_content,
+            "error": self.error,
+            "pending": self.pending,
+        }
+
+
+class AgentLoop:
+    def __init__(self, provider: Provider, *, executor: ToolExecutor | None = None,
+                 config: AgentConfig | None = None, tool_gate: ToolGate | None = None,
+                 tool_ack: Callable[[str, int, dict[str, Any]], None] | None = None):
+        self.provider = provider
+        self.executor = executor
+        self.config = config or AgentConfig()
+        self.tool_gate = tool_gate
+        self.tool_ack = tool_ack
+
+    def _result(self, reason: str, *, events: list[dict[str, Any]],
+                attempts: list[dict[str, Any]], usage: Usage,
+                content: str = "", error: str = "",
+                pending: dict[str, Any] | None = None) -> AgentRunResult:
+        outcome, known = outcome_for_reason(reason)
+        return AgentRunResult(reason, outcome, known, events, attempts, usage,
+                              content, error, pending)
+
+    def run(self, task_text: str, *, boundary: dict[str, Any] | None = None) -> AgentRunResult:
+        events: list[dict[str, Any]] = []
+        attempts: list[dict[str, Any]] = []
+        usage = Usage()
+        system_prompt = self.config.system_prompt or default_system_prompt(boundary)
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": task_text},
+        ]
+        schemas = tool_schemas(self.config.allowed_tools)
+
+        for turn in range(1, self.config.max_turns + 1):
+            try:
+                response: ProviderResponse = self.provider.chat(messages, tools=schemas)
+            except ProviderError as exc:
+                events.append({"type": "error", "message": str(exc)})
+                return self._result("provider_error", events=events, attempts=attempts,
+                                    usage=usage, error=str(exc))
+            usage.prompt_tokens += response.usage.prompt_tokens
+            usage.completion_tokens += response.usage.completion_tokens
+            usage.cost_micro_usd += response.usage.cost_micro_usd
+            if usage.cost_micro_usd > self.config.max_cost_micro_usd:
+                events.append({"type": "error", "message": "model cost budget exceeded"})
+                return self._result("budget_exceeded", events=events, attempts=attempts,
+                                    usage=usage, error="budget_exceeded")
+
+            events.append({"type": "turn", "turn": turn, "text": response.content})
+            if not response.tool_calls:
+                events.append({"type": "turn_end", "reason": {"kind": "completed"}})
+                return self._result("completed", events=events, attempts=attempts,
+                                    usage=usage, content=response.content)
+
+            assistant_message: dict[str, Any] = {
+                "role": "assistant",
+                "content": response.content or "",
+                "tool_calls": [
+                    {"id": call.call_id, "type": "function",
+                     "function": {"name": call.name,
+                                  "arguments": json.dumps(call.arguments, ensure_ascii=False)}}
+                    for call in response.tool_calls
+                ],
+            }
+            messages.append(assistant_message)
+
+            for call in response.tool_calls:
+                events.append({"type": "tool_call", "tool": call.name, "args": call.arguments})
+                if self.config.allowed_tools is not None and call.name not in self.config.allowed_tools:
+                    result = {"ok": False, "error": f"tool not allowed: {call.name}"}
+                else:
+                    gate = self.tool_gate(call.name, call.arguments) if self.tool_gate else {"decision": "allowed"}
+                    decision = str((gate or {}).get("decision") or "allowed")
+                    if decision == "approval_required":
+                        pending = {"tool": call.name, "args": call.arguments,
+                                   "approval_id": gate.get("approval_id")}
+                        events.append({"type": "approval_required", **pending})
+                        return self._result("approval_required", events=events, attempts=attempts,
+                                            usage=usage, pending=pending)
+                    if decision != "allowed":
+                        events.append({"type": "error", "message": f"tool denied: {call.name}"})
+                        return self._result("denied", events=events, attempts=attempts,
+                                            usage=usage, error=f"tool denied: {call.name}")
+                    if call.name in DANGEROUS and not gate.get("approval_id"):
+                        # 没有 M1 审批凭证时，危险工具一律不动手。
+                        events.append({"type": "error", "message": f"dangerous tool without approval: {call.name}"})
+                        return self._result("denied", events=events, attempts=attempts,
+                                            usage=usage, error="dangerous tool without approval")
+                    if self.executor is None:
+                        result = {"ok": False, "error": "no tool executor configured"}
+                    else:
+                        result = self.executor.execute(
+                            call.name, call.arguments,
+                            approval_id=(gate or {}).get("approval_id"),
+                        ).to_dict()
+                        attempt_no = int((gate or {}).get("attempt_no") or len(attempts) + 1)
+                        receipt = {"ok": bool(result.get("ok")), "tool": call.name}
+                        attempts.append({
+                            "attempt_no": attempt_no,
+                            "tool": call.name,
+                            "receipt": receipt,
+                        })
+                        if self.tool_ack is not None and (gate or {}).get("attempt_no"):
+                            try:
+                                self.tool_ack(call.name, attempt_no, receipt)
+                            except Exception as exc:  # noqa: BLE001
+                                events.append({"type": "error",
+                                               "message": f"tool ack failed: {type(exc).__name__}"})
+                                return self._result("failed", events=events, attempts=attempts,
+                                                    usage=usage, error=f"tool ack failed: {exc}")
+                events.append({"type": "tool_result", "tool": call.name, **result})
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": call.call_id,
+                    "content": json.dumps(result, ensure_ascii=False)[: self.config.max_output_chars],
+                })
+
+        events.append({"type": "turn_end", "reason": {"kind": "max_turns"}})
+        return self._result("max_turns", events=events, attempts=attempts,
+                            usage=usage, error="max turns reached")

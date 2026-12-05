@@ -11,6 +11,10 @@ REASON_OUTCOME = {
     "timeout": "failed",
     "denied": "cancelled",
     "cancelled": "cancelled",
+    "approval_required": "waiting_approval",
+    "budget_exceeded": "failed",
+    "provider_error": "failed",
+    "missing_turn_end": "failed",
 }
 
 
