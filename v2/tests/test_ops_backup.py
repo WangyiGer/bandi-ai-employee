@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from bandi.ops_backup import backup_tree
+
+
+def test_backup_tree_uses_sqlite_backup_and_copies_files(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    db = source / "tasks.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, name TEXT)")
+    conn.execute("INSERT INTO tasks (name) VALUES ('kept')")
+    conn.commit()
+    conn.close()
+    (source / "tasks.db-wal").write_text("ignored", encoding="utf-8")
+    (source / "notes").mkdir()
+    (source / "notes" / "run.txt").write_text("hello", encoding="utf-8")
+
+    destination = tmp_path / "backup"
+    result = backup_tree(source, destination)
+
+    assert "tasks.db" in result["databases"]
+    assert not (destination / "tasks.db-wal").exists()
+    assert (destination / "notes" / "run.txt").read_text(encoding="utf-8") == "hello"
+    restored = sqlite3.connect(str(destination / "tasks.db"))
+    try:
+        assert restored.execute("SELECT name FROM tasks").fetchone() == ("kept",)
+        assert restored.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    finally:
+        restored.close()
+
+
+def test_backup_tree_rejects_destination_inside_source(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    with pytest.raises(ValueError, match="outside source"):
+        backup_tree(source, source / "backup")
