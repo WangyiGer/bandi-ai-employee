@@ -43,6 +43,20 @@ def _executor() -> ToolExecutor:
     )
 
 
+def _close_run(client, run_id: str, *, started: bool) -> None:
+    """本机任务异常退出时尽量收掉 M1 run，避免一直占预算。"""
+    if not started:
+        # create 成功但 start 失败：先以 reserve=0 进入 running，再 finish。
+        try:
+            client.start_run(run_id, f"recover-start-{run_id}", reserve_micro_usd=0)
+        except Exception:  # noqa: BLE001 - 收尾失败不能盖掉原始异常
+            pass
+    try:
+        client.finish_run(run_id, f"recover-finish-{run_id}", "failed", 0, [])
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _output(client, run_id: str, result) -> dict:
     if result.reason_kind == "approval_required":
         return {
@@ -74,30 +88,41 @@ def run_task(*, task: str, model: str = "qwen3:4b",
     config.ensure_dirs()
     client = client or _client(m1_mode)
     suffix = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}"
-    run = client.create_run(
-        idempotency_key=f"local-{suffix}",
-        dispatch_id=f"local-{suffix}",
-        assignee="local-agent",
-        capability_tier=_capability_tier(write=write, dangerous=dangerous),
-        budget_micro_usd=budget,
-    )
-    run_id = str(run["run_id"])
-    if on_run is not None:
-        on_run(run_id)
-    client.start_run(run_id, f"start-{run_id}", reserve_micro_usd=budget)
+    run_id: str | None = None
+    started = False
+    completed = False
+    try:
+        run = client.create_run(
+            idempotency_key=f"local-{suffix}",
+            dispatch_id=f"local-{suffix}",
+            assignee="local-agent",
+            capability_tier=_capability_tier(write=write, dangerous=dangerous),
+            budget_micro_usd=budget,
+        )
+        run_id = str(run["run_id"])
+        if on_run is not None:
+            on_run(run_id)
+        client.start_run(run_id, f"start-{run_id}", reserve_micro_usd=budget)
+        started = True
 
-    allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
-    provider = OllamaProvider(model=model, base_url=base_url)
-    result = run_agent_task(
-        provider=provider,
-        executor=_executor(),
-        client=client,
-        run_id=run_id,
-        task_text=task,
-        boundary={"allow": ["."], "deny": [".git", "var", ".env"]},
-        config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
-    )
-    return _output(client, run_id, result)
+        allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
+        provider = OllamaProvider(model=model, base_url=base_url)
+        result = run_agent_task(
+            provider=provider,
+            executor=_executor(),
+            client=client,
+            run_id=run_id,
+            task_text=task,
+            boundary={"allow": ["."], "deny": [".git", "var", ".env"]},
+            config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
+        )
+        output = _output(client, run_id, result)
+        completed = True
+        return output
+    except Exception:
+        if run_id is not None and not completed:
+            _close_run(client, run_id, started=started)
+        raise
 
 
 def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b",
@@ -107,16 +132,24 @@ def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b
     """审批通过后从 pending 继续；M1 必须已经 resolve_approval(approved)。"""
     client = client or _client(m1_mode)
     allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
-    gate = M1ToolGate(client, run_id, approval_id=pending.get("approval_id"))
-    loop = AgentLoop(
-        OllamaProvider(model=model, base_url=base_url),
-        executor=_executor(),
-        config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
-        tool_gate=gate,
-        tool_ack=gate.ack,
-    )
-    result = loop.resume(pending, approval_id=pending.get("approval_id"))
-    return _output(client, run_id, result)
+    completed = False
+    try:
+        gate = M1ToolGate(client, run_id, approval_id=pending.get("approval_id"))
+        loop = AgentLoop(
+            OllamaProvider(model=model, base_url=base_url),
+            executor=_executor(),
+            config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
+            tool_gate=gate,
+            tool_ack=gate.ack,
+        )
+        result = loop.resume(pending, approval_id=pending.get("approval_id"))
+        output = _output(client, run_id, result)
+        completed = True
+        return output
+    except Exception:
+        if not completed:
+            _close_run(client, run_id, started=True)
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:

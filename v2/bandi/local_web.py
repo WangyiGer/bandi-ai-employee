@@ -150,6 +150,7 @@ class LocalTaskService:
         self.max_turns = max_turns
         self._slots = threading.Semaphore(max_workers)
         self._lock = threading.RLock()
+        self._approval_inflight: set[str] = set()
         path = db_path if db_path is not None else config.VAR / "local_web" / "tasks.db"
         self.store = TaskStore(path)
         self.client = client or make_client(m1_mode)
@@ -318,12 +319,15 @@ class LocalTaskService:
 
     def _save_result(self, task_id: str, result: dict) -> None:
         status = str(result.get("status") or "failed")
+        error = result.get("error") or None
+        if status == "succeeded":
+            error = None
         with self._lock:
             self.store.update(
                 task_id, status=status,
                 run_id=result.get("run_id"),
                 result_json=json.dumps(result, ensure_ascii=False),
-                error=None,
+                error=error,
                 finished_at=None if status in ("queued", "running", "waiting_approval") else _now(),
             )
 
@@ -340,29 +344,43 @@ class LocalTaskService:
             approval_id = pending.get("approval_id")
             if not run_id or not approval_id:
                 raise ValueError("task is missing run_id/approval_id")
-            key = f"local-approval-{task_id}-{uuid.uuid4().hex[:8]}"
-            m1_decision = "approved" if decision == "approved" else "denied"
+            if task_id in self._approval_inflight:
+                raise ValueError("approval is already being processed")
+            # 只保护本地状态读取/去重；M1 网络调用放到锁外，避免慢请求阻塞所有任务。
+            self._approval_inflight.add(task_id)
+        key = f"local-approval-{task_id}-{uuid.uuid4().hex[:8]}"
+        m1_decision = "approved" if decision == "approved" else "denied"
+        resume = False
+        try:
             try:
                 self.client.resolve_approval(run_id, approval_id, m1_decision, operator, key)
             except ConflictError as exc:
                 if exc.code != "approval_expired":
                     raise
-                result["status"] = "cancelled"
-                result["error"] = "审批超时，M1 已取消；危险工具未执行"
-                self.store.update(task_id, status="cancelled",
-                                  result_json=json.dumps(result, ensure_ascii=False),
-                                  error="审批超时，任务已取消", finished_at=_now())
+                with self._lock:
+                    result["status"] = "cancelled"
+                    result["error"] = "审批超时，M1 已取消；危险工具未执行"
+                    self.store.update(task_id, status="cancelled",
+                                      result_json=json.dumps(result, ensure_ascii=False),
+                                      error="审批超时，任务已取消", finished_at=_now())
                 return self.get(task_id)
-            if decision == "rejected":
-                result["status"] = "cancelled"
-                self.store.update(task_id, status="cancelled",
-                                  result_json=json.dumps(result, ensure_ascii=False),
-                                  finished_at=_now())
-                return self.get(task_id)
-            self.store.update(task_id, status="running")
-        threading.Thread(target=self._resume, args=(task_id,),
-                         name=f"local-resume-{task_id}", daemon=True).start()
-        return self.get(task_id)
+            with self._lock:
+                if decision == "rejected":
+                    result["status"] = "cancelled"
+                    result["error"] = "审批已拒绝，危险工具未执行"
+                    self.store.update(task_id, status="cancelled",
+                                      result_json=json.dumps(result, ensure_ascii=False),
+                                      error=result["error"], finished_at=_now())
+                    return self.get(task_id)
+                self.store.update(task_id, status="running")
+                resume = True
+            return self.get(task_id)
+        finally:
+            with self._lock:
+                self._approval_inflight.discard(task_id)
+            if resume:
+                threading.Thread(target=self._resume, args=(task_id,),
+                                 name=f"local-resume-{task_id}", daemon=True).start()
 
     def list(self) -> list[dict]:
         with self._lock:

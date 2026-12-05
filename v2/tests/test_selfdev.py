@@ -239,3 +239,28 @@ def test_selfdev_with_no_changes_is_degraded(tmp_path):
     assert result["changed_files"] == []
     assert "no file changes" in result["error"]
     assert client.finished[1] == "degraded"
+
+
+class FinishFailM1(FakeM1):
+    def finish_run(self, run_id, key, outcome, charge, attempts):
+        raise RuntimeError("finish unavailable")
+
+
+def test_selfdev_marks_degraded_when_m1_finish_fails(tmp_path):
+    root = make_repo(tmp_path)
+    result = run_selfdev(
+        requirement="新增一个 new_feature 函数",
+        root=root,
+        m1_mode="stub",
+        client=FinishFailM1(),
+        provider=WriteProvider(),
+        max_turns=3,
+        task_id="sd-finish-fail",
+        run_tests=False,
+        run_dir=tmp_path / "run",
+        worktree_base=tmp_path / "worktrees",
+        reviewer=lambda worktree, run_tests, timeout: review_repository(
+            worktree, run_tests=False, timeout=timeout),
+    )
+    assert result["status"] == "degraded"
+    assert "m1 finish failed" in result["error"]

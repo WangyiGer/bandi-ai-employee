@@ -40,6 +40,18 @@ class ExpiredClient(FakeClient):
                             code="approval_expired")
 
 
+class SlowApproveClient(FakeClient):
+    def __init__(self):
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def resolve_approval(self, run_id, approval_id, decision, operator, key):
+        self.entered.set()
+        self.release.wait(3)
+        return super().resolve_approval(run_id, approval_id, decision, operator, key)
+
+
 class FakeReport:
     ok = True
     summary = "审查通过：0 条提示，0 组测试失败"
@@ -148,6 +160,30 @@ def test_review_mode_runs_reviewer_without_write(tmp_path):
         service.close()
 
 
+def test_develop_mode_surfaces_result_error_on_task(tmp_path):
+    def developer(**kwargs):
+        return {
+            "status": "degraded", "mode": "develop", "run_id": "run-develop",
+            "error": "agent produced no file changes",
+            "worktree": "var/selfdev/worktrees/sd-test",
+            "patch_path": "var/selfdev/runs/sd-test/changes.patch",
+            "diff_stat": "", "changed_files": [],
+            "review": {"ok": True, "summary": "审查通过", "findings": [], "tests": []},
+            "content": "done", "attempts": [], "usage": {},
+        }
+
+    service = LocalTaskService(runner=fake_runner, developer=developer,
+                               db_path=tmp_path / "tasks.db")
+    try:
+        record = service.submit("加一个小功能", mode="develop")
+        done = wait_done(service, record["id"])
+        assert done["status"] == "degraded"
+        assert done["error"] == "agent produced no file changes"
+        assert done["result"]["error"] == "agent produced no file changes"
+    finally:
+        service.close()
+
+
 def test_develop_mode_uses_isolated_developer(tmp_path):
     seen = {}
 
@@ -212,6 +248,43 @@ def test_approval_resumes_task(tmp_path):
         assert done["status"] == "succeeded"
         assert done["result"]["content"] == "approved done"
         assert client.calls[0][2] == "approved"
+    finally:
+        service.close()
+
+
+def test_approval_does_not_block_reads_while_m1_is_slow(tmp_path):
+    client = SlowApproveClient()
+    service = LocalTaskService(runner=fake_waiting, resumer=fake_resume,
+                               db_path=tmp_path / "tasks.db", client=client)
+    try:
+        record = service.submit("删旧日志", write=True, dangerous=True)
+        wait_done(service, record["id"])
+        outcome = {}
+        worker = threading.Thread(target=lambda: outcome.update(
+            service.approve(record["id"], "approved")))
+        worker.start()
+        assert client.entered.wait(1)
+
+        try:
+            service.approve(record["id"], "approved")
+        except ValueError as exc:
+            assert "already being processed" in str(exc)
+        else:
+            raise AssertionError("duplicate approval was accepted")
+
+        release_timer = threading.Timer(1.0, client.release.set)
+        release_timer.start()
+        started = time.monotonic()
+        try:
+            service.list()
+            elapsed = time.monotonic() - started
+        finally:
+            client.release.set()
+            release_timer.cancel()
+            worker.join(2)
+        assert elapsed < 0.5
+        assert outcome["status"] in ("running", "succeeded")
+        assert wait_done(service, record["id"])["status"] == "succeeded"
     finally:
         service.close()
 

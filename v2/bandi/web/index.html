@@ -213,9 +213,6 @@
     </section>
 
     <section class="panel">
-      <div class="detail-head">
-        <div><h2>执行详情</h2><p class="hint" id="detail-hint">选择左侧任务查看</p></div>
-      </div>
       <div id="detail"><div class="empty">还没有选择任务</div></div>
     </section>
   </main>
@@ -296,6 +293,9 @@
       parts.push(`<div class="detail-head"><div><h2>${esc(modeLabel(mode))}详情</h2><p class="hint">${esc(task.id)} · ${esc(task.created_at)}</p></div>${badge(task.status)}</div>`);
       parts.push(`<div class="section-label">任务</div><pre>${esc(task.task)}</pre>`);
       if (task.error) parts.push(`<div class="section-label">错误</div><div class="error">${esc(task.error)}</div>`);
+      const resultError = task.status !== "succeeded"
+        && result.error && result.error !== task.error ? result.error : "";
+      if (resultError) parts.push(`<div class="section-label">结果错误</div><div class="error">${esc(resultError)}</div>`);
       if (review) {
         parts.push(`<div class="section-label">审查</div>`);
         parts.push(`<div class="review-summary ${review.ok ? "ok" : "bad"}">${esc(review.summary || "")}</div>`);
@@ -331,14 +331,13 @@
       if (usage.prompt_tokens || usage.completion_tokens) {
         parts.push(`<div class="section-label">用量</div><pre>prompt ${esc(usage.prompt_tokens || 0)} · completion ${esc(usage.completion_tokens || 0)} · cost ${esc(usage.cost_micro_usd || 0)} micro-USD</pre>`);
       }
-      if (!content && !attempts.length && !task.error && !review) {
+      if (!content && !attempts.length && !task.error && !resultError && !review) {
         parts.push('<div class="empty">任务已提交，等待模型和工具返回…</div>');
       }
       $("detail").innerHTML = parts.join("");
       $("detail").querySelectorAll(".approval-actions button").forEach((node) => {
         node.addEventListener("click", () => approve(task.id, node.dataset.decision));
       });
-      $("detail-hint").textContent = task.finished_at ? `完成于 ${task.finished_at}` : "执行中";
     }
 
     async function approve(taskId, decision) {

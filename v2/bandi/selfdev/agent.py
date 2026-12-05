@@ -78,9 +78,11 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
                                hydrate=SELFDEV_HYDRATE)
     run_id: str | None = None
     started = False
+    run_closed = False
     result = None
     changes = None
     report: ReviewReport | None = None
+    summary: dict[str, Any] | None = None
     final_outcome = "failed"
     try:
         suffix = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}"
@@ -122,6 +124,7 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
         )
         if result.reason_kind == "approval_required":
             client.cancel_run(run_id, f"cancel-{run_id}", reason="selfdev_approval_not_supported")
+            run_closed = True
             raise SelfDevError("自开发只允许安全工具，不应触发审批；已取消 M1 run")
 
         changes = capture_changes(worktree, output_dir=run_dir)
@@ -175,7 +178,7 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
                 pass
         raise
     finally:
-        if run_id is not None:
+        if run_id is not None and not run_closed:
             try:
                 if not started:
                     # create 成功但 start 失败时，先以 reserve=0 进入 running，再失败收尾。
@@ -184,5 +187,13 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
                     run_id, f"finish-{run_id}", final_outcome, 0,
                     list(getattr(result, "attempts", []) or []) if result else [],
                 )
-            except Exception:  # noqa: BLE001 - 收尾失败不能盖掉真实结果
-                pass
+            except Exception as exc:  # noqa: BLE001 - 收尾失败要落到结果，不能冒充成功
+                if summary is not None:
+                    summary["status"] = "degraded"
+                    existing = str(summary.get("error") or "").strip()
+                    finish_error = f"m1 finish failed: {type(exc).__name__}: {exc}"
+                    summary["error"] = f"{existing}; {finish_error}" if existing else finish_error
+                    try:
+                        _write_json(run_dir / "result.json", summary)
+                    except Exception:
+                        pass
