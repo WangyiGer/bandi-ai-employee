@@ -125,6 +125,17 @@ python -m bandi.local_agent --task "读取 README.md，用一句话说明这个�
 
 常用参数：`--model qwen3:4b`、`--base-url http://127.0.0.1:11434/v1`、`--m1-mode stub|http`、`--max-turns 6`。
 
+如需改用 OpenAI 兼容的强模型，显式传 provider 和密钥环境变量：
+
+```powershell
+python -m bandi.local_agent `
+  --provider openai `
+  --api-key-env SENSENOVA_API_KEY `
+  --base-url https://token.sensenova.cn/v1 `
+  --model sensenova-6.8-flash-lite `
+  --task "读取 README.md，用一句话说明这个项目是什么。" --m1-mode http
+```
+
 ### 3.9 本地 Web 控制台（替代飞书，推荐先跑这个）
 
 不依赖飞书、不需要 App ID/Secret，只在本机启动一个页面：
@@ -140,6 +151,15 @@ python -m bandi.local_web --port 18888
 ```powershell
 java -jar .\m1\target\m1.jar --port 18080 --data .\var\m1 --contracts .\vendor\m1-contract
 python -m bandi.local_web --port 18888 --m1-mode http
+```
+
+Web 也可以用强模型启动；任务和“自开发”共用同一个 provider：
+
+```powershell
+$env:SENSENOVA_API_KEY = "<your-key>"
+python -m bandi.local_web --port 18888 --m1-mode http `
+  --provider openai --api-key-env SENSENOVA_API_KEY `
+  --base-url https://token.sensenova.cn/v1 --model sensenova-6.8-flash-lite
 ```
 
 浏览器打开 `http://127.0.0.1:18888`。页面可以：
@@ -229,7 +249,7 @@ python -m bandi.selfdev develop `
 3. **`GET /runs` 故意 404**：不返回空列表，避免调用方把“没查到”当“没有任务”导致重复执行。
 4. **Tauri -> tkinter 只读控制台**：环境没有 Rust 工具链；保留“只读、无写入口”的语义。
 5. **飞书真实租户未验收**：`LarkTransport.send_card` 与 `LarkLongConnection` 已接 `lark-oapi 1.9.0`，但当前没有 `FEISHU_APP_ID/SECRET`、测试群和审批人；缺依赖/凭据仍抛 `NotWiredError`，本地用 `FakeTransport` 跑闭环。
-6. **DeepSeek 真实调用未验收**：`DeepSeekProvider`（OpenAI 兼容 `/chat/completions`）、受控 `ToolExecutor`、`AgentLoop` 已实现，但当前没有 `DEEPSEEK_API_KEY`；测试用注入的 `http_post`/fake provider，不访问外网。
+6. **DeepSeek 真实调用未验收**：`DeepSeekProvider`（OpenAI 兼容 `/chat/completions`）、受控 `ToolExecutor`、`AgentLoop` 已实现；当前 DeepSeek key 余额不足，测试仍用注入的 `http_post`/fake provider。OpenAI 兼容路径已用商汤 `sensenova-6.8-flash-lite` 在自开发任务中真实验证。
 7. **默认 `BANDI_M1_MODE=stub`**：测试不会误连真控制面；本地 Web 已用 `--m1-mode http` 对 `m1.jar` 跑通审批与跨进程重启，但生产部署仍需显式切换并做服务化。
 8. **`mail.send` / `db.drop` 只做受控 stub**：v1 保留 M1 审批链与审计，但不接真实邮件/数据库凭据。
 
@@ -238,7 +258,7 @@ python -m bandi.selfdev develop `
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 82 tests, 0 failures, 0 errors |
-| Python pytest | 226 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复、强杀恢复、自查与自开发测试） |
+| Python pytest | 232 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复、强杀恢复、自查与自开发测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
