@@ -23,7 +23,7 @@
 | 本地 Web | `GET /api/health` → `mode=local`；`POST /api/tasks` → 轮询 `succeeded` |
 | policy | 5/5 |
 | runtime | 4/4 |
-| 八步门禁 | 8/8 pass，HEAD `3878a486c201` |
+| 八步门禁 | 8/8 pass（见 `var/delivery/latest.json`） |
 
 ## 花费
 
