@@ -183,3 +183,59 @@ def test_selfdev_cleans_worktree_when_run_creation_fails(tmp_path):
             worktree_base=base,
         )
     assert (base / "sd-create-fail").exists() is False
+
+
+def test_worktree_preserves_lf_with_autocrlf(tmp_path):
+    root = make_repo(tmp_path)
+    assert git(root, "config", "core.autocrlf", "true").returncode == 0
+    worktree = create_worktree(root, "sd-lf", base_dir=tmp_path / "worktrees")
+    try:
+        data = (worktree / "v2" / "bandi" / "ok.py").read_bytes()
+        assert b"\r\n" not in data
+    finally:
+        remove_worktree(root, worktree)
+
+
+def test_worktree_hydrates_ignored_tools(tmp_path):
+    root = make_repo(tmp_path)
+    tool = root / "tools" / "apache-maven-3.9.9" / "bin" / "mvn.cmd"
+    tool.parent.mkdir(parents=True)
+    tool.write_text("@echo off\n", encoding="utf-8")
+    (root / ".gitignore").write_text("tools/apache-maven-3.9.9/\n", encoding="utf-8")
+    assert git(root, "add", ".gitignore").returncode == 0
+    assert git(root, "commit", "-m", "ignore maven").returncode == 0
+    worktree = create_worktree(
+        root, "sd-hydrate", base_dir=tmp_path / "worktrees",
+        hydrate=("tools/apache-maven-3.9.9",),
+    )
+    try:
+        copied = worktree / "tools" / "apache-maven-3.9.9" / "bin" / "mvn.cmd"
+        assert copied.read_text(encoding="utf-8") == "@echo off\n"
+    finally:
+        remove_worktree(root, worktree)
+
+
+class NoWriteProvider:
+    def chat(self, messages, tools=None, **kwargs):
+        return ProviderResponse(content="已经改好了", usage=Usage(5, 3, 1))
+
+
+def test_selfdev_with_no_changes_is_degraded(tmp_path):
+    root = make_repo(tmp_path)
+    client = FakeM1()
+    result = run_selfdev(
+        requirement="新增一个函数",
+        root=root,
+        m1_mode="stub",
+        client=client,
+        provider=NoWriteProvider(),
+        max_turns=1,
+        task_id="sd-no-change",
+        run_tests=False,
+        run_dir=tmp_path / "run",
+        worktree_base=tmp_path / "worktrees",
+    )
+    assert result["status"] == "degraded"
+    assert result["changed_files"] == []
+    assert "no file changes" in result["error"]
+    assert client.finished[1] == "degraded"

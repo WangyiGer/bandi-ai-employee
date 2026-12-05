@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,7 +49,13 @@ def _require_git_repo(root: Path) -> None:
 
 def create_worktree(root: str | Path, task_id: str, *,
                     base_dir: str | Path | None = None,
-                    require_clean: bool = True) -> Path:
+                    require_clean: bool = True,
+                    hydrate: tuple[str, ...] = ()) -> Path:
+    """创建隔离 worktree；hydrate 里的相对路径会从主仓复制进副本。
+
+    复制的是被 .gitignore 忽略、但测试必需的目录（例如本地 Maven）。
+    `core.autocrlf=false` 保证冻结契约等按字节校验的文件不被换行转换。
+    """
     root_path = Path(root).resolve()
     _require_git_repo(root_path)
     if require_clean:
@@ -62,9 +69,20 @@ def create_worktree(root: str | Path, task_id: str, *,
     if target.exists():
         raise WorkspaceError(f"worktree already exists: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
-    result = _git(root_path, "worktree", "add", "--detach", str(target), "HEAD")
+    result = _git(root_path, "-c", "core.autocrlf=false", "worktree", "add", "--detach",
+                  str(target), "HEAD")
     if result.returncode != 0:
         raise WorkspaceError(f"git worktree add failed: {result.stderr.strip()}")
+    for relative in hydrate:
+        source = root_path / relative
+        destination = target / relative
+        if not source.exists() or destination.exists():
+            continue
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            shutil.copytree(source, destination)
+        else:
+            shutil.copy2(source, destination)
     return target
 
 

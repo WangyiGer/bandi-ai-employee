@@ -21,10 +21,11 @@ from ..worker.loop import AgentConfig
 from ..worker.providers.ollama import OllamaProvider
 from ..worker.runner import run_agent_task
 from ..worker.tools.executor import ToolExecutor
-from .review import ReviewReport, review_repository, write_report
+from .review import Finding, ReviewReport, review_repository, write_report
 from .workspace import capture_changes, create_worktree, remove_worktree
 
 SELFDEV_TOOLS = {"fs.read", "fs.list", "fs.write", "shell.test", "git.status"}
+SELFDEV_HYDRATE = ("tools/apache-maven-3.9.9",)
 
 SELFDEV_SYSTEM_PROMPT = """你是班底（Bandi）的自开发工程师，在隔离的 git worktree 中工作。
 你的任务不是“给建议”，而是做出最小、可测试、可审查的代码改动。
@@ -37,6 +38,7 @@ SELFDEV_SYSTEM_PROMPT = """你是班底（Bandi）的自开发工程师，在隔
 5. 不删除文件，不调用 shell.exec、fs.delete、mail.send、db.drop。
 6. 完成后用简洁中文说明：改了哪些文件、为什么改、测试命令与结果、还有什么风险。
 7. 如果需求无法在现有边界内完成，直接说明阻塞点，不要假装完成。
+8. 必须实际调用 fs.write 写入文件；只在回复里贴代码、或声称“已修改”但没有工具写入，视为未完成。
 """
 
 
@@ -72,7 +74,8 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
     run_dir = Path(run_dir) if run_dir is not None else config.VAR / "selfdev" / "runs" / task_id
     run_dir.mkdir(parents=True, exist_ok=True)
     client = client or make_client(m1_mode)
-    worktree = create_worktree(root, task_id, base_dir=worktree_base)
+    worktree = create_worktree(root, task_id, base_dir=worktree_base,
+                               hydrate=SELFDEV_HYDRATE)
     run_id: str | None = None
     started = False
     result = None
@@ -106,6 +109,7 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
             f"需求：{text}\n\n"
             f"工作区：{worktree}\n"
             "请先查看项目结构、README、相关代码和测试，再改代码。"
+            "必须调用 fs.write 实际写入文件；只描述改动不算完成。"
             "改完运行相关测试，并说明改动与风险。不要提交、不要改主工作区。"
         )
         config_ = AgentConfig(max_turns=max_turns, system_prompt=SELFDEV_SYSTEM_PROMPT,
@@ -121,9 +125,22 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
             raise SelfDevError("自开发只允许安全工具，不应触发审批；已取消 M1 run")
 
         changes = capture_changes(worktree, output_dir=run_dir)
-        report = reviewer(worktree, run_tests=run_tests, timeout=timeout)
+        if changes.changed_files:
+            report = reviewer(worktree, run_tests=run_tests, timeout=timeout)
+        else:
+            # 没有改动时不跑测试，避免把“环境缺依赖”误报成“代码审查失败”。
+            report = reviewer(worktree, run_tests=False, timeout=timeout)
+            report.findings.append(Finding(
+                "warn", "no-changes", ".", 1,
+                "Agent 完成但没有产生文件改动；不会判为成功",
+            ))
+            report.changed_files = []
         write_report(report, run_dir)
-        if result.outcome == "succeeded" and report.ok:
+        error_text = result.error
+        if result.outcome == "succeeded" and not changes.changed_files:
+            final_outcome = "degraded"
+            error_text = "agent produced no file changes"
+        elif result.outcome == "succeeded" and report.ok:
             final_outcome = "succeeded"
         elif result.outcome == "succeeded":
             final_outcome = "degraded"
@@ -143,7 +160,7 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
             "changed_files": changes.changed_files,
             "review": report.to_dict(),
             "content": result.final_content,
-            "error": result.error,
+            "error": error_text,
             "usage": result.to_dict()["usage"],
             "agent": {"reason_kind": result.reason_kind, "outcome": result.outcome},
         }
