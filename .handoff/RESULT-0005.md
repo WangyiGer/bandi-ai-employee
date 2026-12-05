@@ -42,9 +42,10 @@
 | 运行中强杀恢复 | `failed`，预算释放 |
 | outcome_unknown | 任务/M1 均 `outcome_unknown`，预算释放 |
 | created 收尾 | `failed`，预算释放 |
+| 20 单混合回归 | 20/20 通过（5 读 + 5 写 + 5 审批通过 + 5 拒绝，真实 `qwen3:4b` + M1 HTTP，约 656 秒） |
 | 八步门禁 | 8/8 pass（见 `var/delivery/latest.json`） |
 
 ## 已知限制
 
 - 恢复只覆盖本地 Web；飞书调度器的 `recover_interrupted` 仍是既有逻辑。
-- 飞书真实租户、20 单混合回归、Windows 服务化、M5 UAT 未做。
+- 飞书真实租户、Windows 服务化、M5 UAT 未做。
