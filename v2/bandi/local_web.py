@@ -139,7 +139,7 @@ class LocalTaskService:
                  reviewer=review_repository, developer=run_selfdev,
                  model: str = "qwen3:4b",
                  base_url: str = "http://127.0.0.1:11434/v1",
-                 m1_mode: str = config.M1_MODE, max_turns: int = 6,
+                 m1_mode: str = config.M1_MODE, max_turns: int = 12,
                  max_workers: int = 2, db_path: str | Path | None = None,
                  client=None, provider=None, provider_name: str = "ollama"):
         self.runner = runner
@@ -526,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default="")
     parser.add_argument("--model-timeout", type=float, default=180)
     parser.add_argument("--m1-mode", choices=["stub", "http"], default=config.M1_MODE)
-    parser.add_argument("--max-turns", type=int, default=6)
+    parser.add_argument("--max-turns", type=int, default=12)
     args = parser.parse_args(argv)
 
     model = args.model or ("deepseek-chat" if args.provider == "openai" else "qwen3:4b")

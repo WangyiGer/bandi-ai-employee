@@ -149,6 +149,14 @@ class FailingProbeProvider:
         return False, "model probe HTTP 401: invalid key"
 
 
+def test_service_default_turn_budget_is_not_six(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
+    try:
+        assert service.max_turns == 12
+    finally:
+        service.close()
+
+
 def test_health_reports_provider_probe_failure(tmp_path):
     service = LocalTaskService(
         runner=fake_runner, db_path=tmp_path / "tasks.db",

@@ -86,7 +86,7 @@ def _output(client, run_id: str, result) -> dict:
 def run_task(*, task: str, model: str = "qwen3:4b",
              base_url: str = "http://127.0.0.1:11434/v1",
              m1_mode: str = config.M1_MODE, write: bool = False,
-             max_turns: int = 6, budget: int = config.DEFAULT_BUDGET_MICRO_USD,
+             max_turns: int = 12, budget: int = config.DEFAULT_BUDGET_MICRO_USD,
              client=None, dangerous: bool = False, on_run=None,
              provider=None) -> dict:
     config.ensure_dirs()
@@ -132,7 +132,7 @@ def run_task(*, task: str, model: str = "qwen3:4b",
 def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b",
                 base_url: str = "http://127.0.0.1:11434/v1",
                 m1_mode: str = config.M1_MODE, write: bool = False,
-                max_turns: int = 6, dangerous: bool = False, client=None,
+                max_turns: int = 12, dangerous: bool = False, client=None,
                 provider=None) -> dict:
     """审批通过后从 pending 继续；M1 必须已经 resolve_approval(approved)。"""
     client = client or _client(m1_mode)
@@ -170,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--m1-mode", choices=["stub", "http"], default=config.M1_MODE)
     parser.add_argument("--write", action="store_true", help="允许 fs.write/shell.test/http.get")
     parser.add_argument("--dangerous", action="store_true", help="允许危险工具，但会要求 M1 审批")
-    parser.add_argument("--max-turns", type=int, default=6)
+    parser.add_argument("--max-turns", type=int, default=12)
     parser.add_argument("--budget", type=int, default=config.DEFAULT_BUDGET_MICRO_USD)
     args = parser.parse_args(argv)
 
