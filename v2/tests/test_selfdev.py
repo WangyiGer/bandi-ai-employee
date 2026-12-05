@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from bandi.selfdev.agent import run_selfdev
+from bandi.selfdev.__main__ import _build_provider
 from bandi.selfdev.review import review_repository
 from bandi.selfdev.workspace import (WorkspaceError, capture_changes,
                                      create_worktree, remove_worktree)
@@ -29,6 +31,18 @@ def make_repo(tmp_path: Path) -> Path:
     assert git(root, "add", "-A").returncode == 0
     assert git(root, "commit", "-m", "init").returncode == 0
     return root
+
+
+def test_build_openai_provider_reads_key_from_named_env(monkeypatch):
+    monkeypatch.setenv("BANDI_TEST_MODEL_KEY", "test-key")
+    args = SimpleNamespace(
+        provider="openai", api_key_env="BANDI_TEST_MODEL_KEY",
+        base_url="https://example.test/v1", model="test-model", timeout=1,
+    )
+    provider = _build_provider(args)
+    assert provider.api_key == "test-key"
+    assert provider.base_url == "https://example.test/v1"
+    assert provider.model == "test-model"
 
 
 def test_review_clean_repository(tmp_path):

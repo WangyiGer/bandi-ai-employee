@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from .. import config
+from ..worker.providers.deepseek import DeepSeekProvider
 from .agent import run_selfdev
 from .review import review_repository, write_report
 
@@ -28,10 +30,33 @@ def _review(args) -> int:
     return 0 if report.ok else 1
 
 
+def _build_provider(args):
+    """按 CLI 选择构造 provider；默认仍走本机 Ollama。"""
+    if args.provider == "ollama":
+        return None
+    key = os.environ.get(args.api_key_env, "").strip()
+    if not key:
+        raise SystemExit(f"{args.api_key_env} is not configured")
+    model = args.model or ("deepseek-chat" if args.provider == "openai" else "qwen3:4b")
+    return DeepSeekProvider(
+        api_key=key,
+        base_url=args.base_url or None,
+        model=model,
+        timeout=args.timeout,
+    )
+
+
 def _develop(args) -> int:
+    provider = _build_provider(args)
+    model = args.model or ("deepseek-chat" if args.provider == "openai" else "qwen3:4b")
+    base_url = args.base_url or (
+        "https://api.deepseek.com" if args.provider == "openai"
+        else "http://127.0.0.1:11434/v1"
+    )
     result = run_selfdev(
-        requirement=args.requirement, root=args.root, model=args.model,
-        base_url=args.base_url, m1_mode=args.m1_mode, max_turns=args.max_turns,
+        requirement=args.requirement, root=args.root, model=model,
+        base_url=base_url, provider=provider,
+        m1_mode=args.m1_mode, max_turns=args.max_turns,
         max_history_chars=args.max_history_chars, max_output_chars=args.max_output_chars,
         run_tests=not args.no_tests, timeout=args.timeout,
     )
@@ -63,8 +88,10 @@ def main(argv: list[str] | None = None) -> int:
     develop = sub.add_parser("develop", help="在隔离 worktree 中做一次自开发")
     develop.add_argument("--requirement", required=True)
     develop.add_argument("--root", default=str(config.ROOT))
-    develop.add_argument("--model", default="qwen3:4b")
-    develop.add_argument("--base-url", default="http://127.0.0.1:11434/v1")
+    develop.add_argument("--provider", choices=["ollama", "openai"], default="ollama")
+    develop.add_argument("--api-key-env", default="OPENAI_API_KEY")
+    develop.add_argument("--model", default="")
+    develop.add_argument("--base-url", default="")
     develop.add_argument("--m1-mode", choices=["stub", "http"], default=config.M1_MODE)
     develop.add_argument("--max-turns", type=int, default=12)
     develop.add_argument("--max-history-chars", type=int, default=6_000)
