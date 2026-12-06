@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import json
+import threading
+import time
+
 import pytest
 
 from bandi.dispatch.queue import FileDispatchQueue
@@ -153,3 +157,33 @@ def test_long_connection_delegates_to_real_transport(tmp_path):
     gateway.outbox.transport = runner
     gateway.run_long_connection()
     assert runner.called_with is gateway
+
+
+def test_agent_mode_answers_question_without_dispatch(tmp_path, feishu_event):
+    gateway, queue, _, transport, _, _ = build(tmp_path)
+    done = threading.Event()
+    calls = {}
+
+    def runner(**kwargs):
+        calls.update(kwargs)
+        done.set()
+        return {"status": "succeeded", "content": "我是 Agent，可以读代码和回答问题。",
+                "run_id": "run-agent"}
+
+    gateway.enable_agent(agent_runner=runner, agent_provider=object(),
+                         agent_model="test-model", agent_base_url="http://model",
+                         agent_max_turns=3)
+    result = gateway.handle_message_event(feishu_event("evt-agent", "你的能力有哪些"))
+    assert result["mode"] == "agent"
+    assert done.wait(3)
+    for _ in range(200):
+        if len(transport.sent) >= 2:
+            break
+        time.sleep(0.01)
+    assert queue.list_pending() == []
+    assert calls["write"] is False
+    assert calls["dangerous"] is False
+    assert calls["max_turns"] == 3
+    cards = json.dumps([item["card"] for item in transport.sent], ensure_ascii=False)
+    assert "我是 Agent" in cards
+

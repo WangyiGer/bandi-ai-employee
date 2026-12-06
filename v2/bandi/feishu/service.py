@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import threading
 import time
 
@@ -17,9 +18,12 @@ from ..errors import NotWiredError
 from ..governance.gate import GovernanceGate
 from ..governance.store import GovernanceStore
 from ..ledger import JsonlLedger
+from ..local_agent import run_task
 from ..m1client import HttpM1Client
 from ..scheduler.scheduler import PendingStore, Scheduler
 from ..startup import validate
+from ..worker.providers.base import ProviderError
+from ..worker.providers.factory import build_provider
 from .dedup import EventDedup
 from .gateway import FeishuGateway
 from .outbox import CardOutbox, DeadletterStore
@@ -43,6 +47,23 @@ def build_service():
                           run_agent=True)
     gateway = FeishuGateway(queue, GovernanceGate(store), dedup, outbox,
                             client=client, scheduler=scheduler)
+    agent_provider_name = os.environ.get("FEISHU_AGENT_PROVIDER", "").strip()
+    if agent_provider_name:
+        agent_model = os.environ.get("FEISHU_AGENT_MODEL", "deepseek-chat")
+        agent_base_url = os.environ.get("FEISHU_AGENT_BASE_URL", "https://api.deepseek.com")
+        agent_key_env = os.environ.get("FEISHU_AGENT_API_KEY_ENV", "OPENAI_API_KEY")
+        agent_timeout = float(os.environ.get("FEISHU_AGENT_TIMEOUT", "180"))
+        agent_max_turns = int(os.environ.get("FEISHU_AGENT_MAX_TURNS", "12"))
+        provider = build_provider(
+            agent_provider_name, model=agent_model, base_url=agent_base_url,
+            timeout=agent_timeout, api_key_env=agent_key_env,
+        )
+        gateway.enable_agent(
+            agent_runner=run_task, agent_provider=provider, agent_model=agent_model,
+            agent_base_url=agent_base_url, agent_max_turns=agent_max_turns,
+        )
+        logger.info("feishu agent mode enabled: provider=%s model=%s",
+                    agent_provider_name, agent_model)
     return client, store, queue, dedup, outbox, pending, scheduler, gateway
 
 
@@ -84,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
             stop.set()
             worker.join(timeout=5)
         return 0
+    except ProviderError as exc:
+        logger.error("provider: %s", exc)
+        return 2
     except NotWiredError as exc:
         logger.error("not wired: %s", exc)
         return 2

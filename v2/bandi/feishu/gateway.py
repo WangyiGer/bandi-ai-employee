@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -19,13 +20,29 @@ CST = timezone(timedelta(hours=8))
 
 class FeishuGateway:
     def __init__(self, queue: FileDispatchQueue, gate: GovernanceGate,
-                 dedup: EventDedup, outbox: CardOutbox, *, client=None, scheduler=None):
+                 dedup: EventDedup, outbox: CardOutbox, *, client=None, scheduler=None,
+                 agent_runner=None, agent_provider=None, agent_model: str = "qwen3:4b",
+                 agent_base_url: str = "http://127.0.0.1:11434/v1",
+                 agent_max_turns: int = 12):
         self.queue = queue
         self.gate = gate
         self.dedup = dedup
         self.outbox = outbox
         self.client = client
         self.scheduler = scheduler
+        self.agent_runner = agent_runner
+        self.agent_provider = agent_provider
+        self.agent_model = agent_model
+        self.agent_base_url = agent_base_url
+        self.agent_max_turns = agent_max_turns
+
+    def enable_agent(self, *, agent_runner, agent_provider, agent_model: str,
+                     agent_base_url: str, agent_max_turns: int = 12) -> None:
+        self.agent_runner = agent_runner
+        self.agent_provider = agent_provider
+        self.agent_model = agent_model
+        self.agent_base_url = agent_base_url
+        self.agent_max_turns = agent_max_turns
 
     def handle_message_event(self, event: dict[str, Any]) -> dict[str, Any]:
         header = event.get("header") or {}
@@ -49,6 +66,14 @@ class FeishuGateway:
                              card_type="alert")
             self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1")
             return {"dup": False, "error": "empty_text"}
+
+        # 普通文本走真实 Agent（只读）；要派单/审批时显式加“派单:”前缀。
+        if self.agent_runner is not None and not text.startswith(("派单:", "执行:")):
+            self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1")
+            self.outbox.send(chat_id, cards.agent_accepted_card(text), card_type="agent_accepted")
+            threading.Thread(target=self._run_agent, args=(chat_id, text),
+                             name=f"feishu-agent-{event_id[:12]}", daemon=True).start()
+            return {"dup": False, "mode": "agent", "accepted": True, "event_id": event_id}
 
         dispatch = from_text(text, source="feishu", requester=requester,
                              now=datetime.now(CST))
@@ -86,6 +111,21 @@ class FeishuGateway:
             "queue": {"position": position, "priority": dispatch.priority},
             "run_id": (payload.get("_queue") or {}).get("run_id"),
         }
+
+    def _run_agent(self, chat_id: str, text: str) -> None:
+        try:
+            result = self.agent_runner(
+                task=text, model=self.agent_model, base_url=self.agent_base_url,
+                m1_mode="http", write=False, dangerous=False,
+                max_turns=self.agent_max_turns, client=self.client,
+                provider=self.agent_provider,
+            )
+            self.outbox.send(chat_id, cards.agent_result_card(text, result),
+                             card_type="agent_result")
+        except Exception as exc:  # noqa: BLE001 - Agent 失败不能打断长连接
+            self.outbox.send(chat_id, cards.alert_card(
+                None, "Agent 执行失败", f"{type(exc).__name__}: {exc}"[:300]),
+                card_type="alert")
 
     def handle_card_action(self, event: dict[str, Any]) -> dict[str, Any]:
         event_id = str((event.get("header") or {}).get("event_id") or event.get("event_id") or "")

@@ -42,6 +42,38 @@ def confirm_card(dispatch: Dispatch, position: int) -> dict[str, Any]:
     }
 
 
+def agent_accepted_card(task: str) -> dict[str, Any]:
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": _header("🤖 已接活", "blue"),
+        "elements": [
+            _div(f"**任务**：{task[:500]}"),
+            _div("正在由 Agent 读取上下文并执行，完成后回结果。"),
+        ],
+    }
+
+
+def agent_result_card(task: str, result: dict[str, Any]) -> dict[str, Any]:
+    status = str(result.get("status") or "unknown")
+    ok = status == "succeeded"
+    content = str(result.get("content") or result.get("error") or "（无文本结果）").strip()
+    if len(content) > 3000:
+        content = content[:3000] + "\n…（已截断）"
+    lines = [f"**任务**：{task[:500]}", f"**状态**：{status}"]
+    run_id = result.get("run_id")
+    if run_id:
+        lines.append(f"**run**：{run_id}")
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": _header("✅ 已完成" if ok else f"❌ 未通过：{status}",
+                          "green" if ok else "red"),
+        "elements": [
+            _div("\n".join(lines)),
+            _div(content),
+        ],
+    }
+
+
 def approval_card(run_id: str, approval_id: str, tool: str, task_title: str) -> dict[str, Any]:
     return {
         "config": {"wide_screen_mode": True},
