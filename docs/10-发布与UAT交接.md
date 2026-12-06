@@ -1,19 +1,19 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.1` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 当前是 `v1.0.0-rc.2` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.1.zip` | 最终 zip，SHA-256 `034ECFE3DD9007694E5370C6494EFB4BB5B0B443C27A63CD819082FA59670187` |
-| M1 jar | `var/releases/v1.0.0-rc.1/m1.jar` | JDK 17 |
-| 源码包 | `var/releases/v1.0.0-rc.1/bandi-src.zip` | SHA-256 `83C5D13EF6888244B81E6F4F7231BB5EA3D938DB0090CFBABDC76C77CDFA20FB` |
-| 候选清单 | `var/releases/v1.0.0-rc.1/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 256 pytest / 82 Maven / 门禁 8/8 / 本机部署演练 |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.2.zip` | 最新 RC，16,632,867 字节，SHA-256 `A5A2BA3A43C24DD8B35CE8A7F082AA5C13BD57D965A02C6F161E04F1844A0BDA` |
+| M1 jar | `var/releases/v1.0.0-rc.2/m1.jar` | JDK 17，SHA-256 `974AA9A7F15F32D00DF3611B85A118A243FD766F9D945F6290A9D265B599C7FE` |
+| 源码包 | `var/releases/v1.0.0-rc.2/bandi-src.zip` | 290,797 字节，SHA-256 `FA71C3BD332105FFC31AF75B5E59214B3380F79C8D26BBA1EBEEF527E57BAEBA` |
+| 候选清单 | `var/releases/v1.0.0-rc.2/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 257 pytest / 82 Maven / 门禁 8/8 / 本机部署演练 |
 
-候选包代码 HEAD 为 `c733811`；当前主仓 head 之后的提交仅为文档更新。
+候选包代码 HEAD 为 `4daf114`；`tools/verify-release.ps1` 对 RC.2 返回 `ok=true`、`contract_validate=ok`、`m1_status=ok`。
 
 ## 2. 启动前必须提供
 
@@ -78,6 +78,27 @@ Invoke-RestMethod http://127.0.0.1:18888/api/health
 ```
 
 成功输出 `ok=true`、`contract_validate=ok`、`m1_status=ok`；脚本会检查端口、解包、执行 `bandi.ops validate`、启动 jar 做健康检查并在 finally 中清理临时目录和进程。
+
+### 3.2 飞书服务（只读 Agent 模式）
+
+普通文本走只读 Agent，`派单:` / `执行:` 保留原确定性调度路径：
+
+```powershell
+$env:BANDI_M1_URL = "http://127.0.0.1:18080"
+$env:FEISHU_APP_ID = "<test-app-id>"
+$env:FEISHU_APP_SECRET = "<test-app-secret>"
+$env:FEISHU_OPERATOR_ALLOWLIST = "<test-open-id>"
+$env:FEISHU_AGENT_PROVIDER = "openai"
+$env:FEISHU_AGENT_MODEL = "sensenova-6.8-flash-lite"
+$env:FEISHU_AGENT_BASE_URL = "https://token.sensenova.cn/v1"
+$env:FEISHU_AGENT_API_KEY_ENV = "SENSENOVA_API_KEY"
+$env:SENSENOVA_API_KEY = "<set-in-environment>"
+
+cd .\v2
+python -m bandi.feishu.service
+```
+
+验收标准：单聊发“你的能力有哪些”，先收到“🤖 已接活”，再收到带回答内容的“✅ 已完成”卡片；M1 日志有对应 run。当前只读，写/删/危险操作尚未接入飞书审批卡。
 
 ## 4. 真实 UAT 用例
 
@@ -151,6 +172,8 @@ Invoke-RestMethod http://127.0.0.1:18888/api/health
 
 ## 6. 当前阻塞
 
-- 本机没有 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、测试群 `chat_id`、审批人 `open_id`。
+- 真实飞书 Agent 问答回卡尚未触发；U1–U7 尚未执行和签字。
+- `card.action.trigger` 卡片回传回调未验证；飞书写/危险操作还没接审批卡。
+- `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
