@@ -1,7 +1,7 @@
 # 06 · 部署与运维 SOP（Windows v1）
 
 > 只记录操作步骤和变量名，不记录真实密钥。
-> 当前状态：代码级适配完成；真实飞书租户、DeepSeek key、目标服务器仍未提供。
+> 当前状态：代码级适配完成；已提供 Windows 计划任务安装脚本，真实目标机安装待执行；真实飞书租户、DeepSeek key、目标服务器仍未提供。
 
 ## 1. 前置条件
 
@@ -67,6 +67,31 @@ python -m bandi.feishu.service
 
 本地 Web 启动时先恢复中断任务：只读 M1 状态，不自动重试可能已产生副作用的 run。M1 `waiting_approval` 回到等待审批；终态直接同步；`running/created` 用 `finish(failed)` 收尾，预算释放，有未回执 attempt 时落 `outcome_unknown`。飞书调度器仍使用既有的 `recover_interrupted()` 死信策略。
 
+### 3.1 开机自启动（计划任务）
+
+`tools/install-autostart.ps1` 把 M1 和本地 Web 注册为当前用户登录时启动的计划任务；默认只做 dry-run，必须显式 `-Apply` 才写文件和注册任务。
+
+```powershell
+# 查看状态
+.\tools\install-autostart.ps1 -Action Status
+
+# 预览要注册的任务（不写文件、不注册）
+.\tools\install-autostart.ps1 -Action Install
+
+# 实际安装 Bandi-M1 / Bandi-LocalWeb
+.\tools\install-autostart.ps1 -Action Install -Apply
+
+# 连同飞书服务安装（需已配置 FEISHU_* 环境变量）
+.\tools\install-autostart.ps1 -Action Install -Apply -IncludeFeishu
+
+# 卸载计划任务和包装脚本
+.\tools\install-autostart.ps1 -Action Uninstall -Apply
+```
+
+脚本在 `var\autostart\` 生成 `m1.cmd`、`web.cmd`，勾选 `-IncludeFeishu` 时再生成 `feishu.cmd`；包装器不写入任何密钥。计划任务使用当前用户登录触发，失败后重试 3 次，执行时间不设上限。密钥必须提前放在服务账号的用户环境变量中（`SENSENOVA_API_KEY`、`FEISHU_*`），脚本只检查，不打印也不落盘。
+
+注意：这是“登录时自启动”的计划任务，不是 NSSM/Windows Service 系统服务；真实目标机仍需验证注销/重启后的启动、日志轮转和失败告警。
+
 ## 4. 日常运维
 
 ```powershell
@@ -91,4 +116,4 @@ python -m bandi.ops recover
 - `bandi.feishu.service` 的 worker 仍是确定性 scenario；真实 DeepSeek worker 需要通过 M3 的调度接线后才能在生产开关启用。
 - `mail.send` / `db.drop` 只执行审批链 + stub，不接真实凭据。
 - 长连接断线由 `lark-oapi` 自身重连；应用层未额外做指数退避。
-- 未做 Windows 服务安装脚本（NSSM/计划任务），先用前台进程 + 进程守护验证。
+- 已提供 `tools/install-autostart.ps1` 计划任务安装脚本（默认 dry-run）；NSSM/Windows Service 安装脚本仍未做。
