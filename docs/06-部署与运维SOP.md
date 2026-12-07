@@ -1,7 +1,7 @@
 # 06 · 部署与运维 SOP（Windows v1）
 
 > 只记录操作步骤和变量名，不记录真实密钥。
-> 当前状态：代码级适配完成；已提供 Windows 计划任务安装脚本，真实目标机安装待执行；真实飞书租户、DeepSeek key、目标服务器仍未提供。
+> 当前状态：代码级适配完成；已提供 Windows 计划任务/启动文件夹安装脚本，启动文件夹模式已验证，真实目标机计划任务安装待执行；真实飞书租户、DeepSeek key、目标服务器仍未提供。
 
 ## 1. 前置条件
 
@@ -92,6 +92,16 @@ python -m bandi.feishu.service
 
 注意：这是“登录时自启动”的计划任务，不是 NSSM/Windows Service 系统服务；真实目标机仍需验证注销/重启后的启动、日志轮转和失败告警。
 
+当前开发机用非管理员账户实际注册 `Bandi-M1` 时返回 `Access is denied`；脚本现在会失败关闭，不会再打印虚假的 “installed”。没有管理员权限或任务计划服务受限时，改用当前用户的启动文件夹模式：
+
+```powershell
+.\tools\install-autostart.ps1 -Action Status -Mode Startup
+.\tools\install-autostart.ps1 -Action Install -Mode Startup -Apply
+.\tools\install-autostart.ps1 -Action Uninstall -Mode Startup -Apply
+```
+
+该模式在 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 写入 `Bandi-M1.vbs` / `Bandi-LocalWeb.vbs`，由 WScript 隐藏启动同一套 `var\autostart\*.cmd` 包装器；不需要管理员，但依赖用户登录，注销后不会运行。已用临时 `-StartupDir` 完成安装/卸载测试，未在真实启动文件夹留下文件。
+
 ## 4. 日常运维
 
 ```powershell
@@ -116,4 +126,4 @@ python -m bandi.ops recover
 - `bandi.feishu.service` 的 worker 仍是确定性 scenario；真实 DeepSeek worker 需要通过 M3 的调度接线后才能在生产开关启用。
 - `mail.send` / `db.drop` 只执行审批链 + stub，不接真实凭据。
 - 长连接断线由 `lark-oapi` 自身重连；应用层未额外做指数退避。
-- 已提供 `tools/install-autostart.ps1` 计划任务安装脚本（默认 dry-run）；NSSM/Windows Service 安装脚本仍未做。
+- 已提供 `tools/install-autostart.ps1` 计划任务/启动文件夹安装脚本（默认 dry-run）；当前非管理员账户注册计划任务被拒绝，启动文件夹模式已验证；NSSM/Windows Service 安装脚本仍未做。

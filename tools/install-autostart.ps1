@@ -6,6 +6,9 @@ param(
     [string]$Python = '',
     [string]$Java = '',
     [switch]$IncludeFeishu,
+    [ValidateSet('Task', 'Startup')]
+    [string]$Mode = 'Task',
+    [string]$StartupDir = '',
     [int]$M1Port = 18080,
     [int]$WebPort = 18888,
     [string]$TaskPrefix = 'Bandi',
@@ -70,6 +73,15 @@ $taskM1 = "$TaskPrefix-M1"
 $taskWeb = "$TaskPrefix-LocalWeb"
 $taskFeishu = "$TaskPrefix-Feishu"
 
+if ([string]::IsNullOrWhiteSpace($StartupDir)) {
+    $startupRoot = [Environment]::GetFolderPath('Startup')
+} else {
+    $startupRoot = [IO.Path]::GetFullPath($StartupDir)
+}
+$startupM1 = Join-Path $startupRoot "$TaskPrefix-M1.vbs"
+$startupWeb = Join-Path $startupRoot "$TaskPrefix-LocalWeb.vbs"
+$startupFeishu = Join-Path $startupRoot "$TaskPrefix-Feishu.vbs"
+
 function Get-TaskInfo([string]$Name) {
     return Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue
 }
@@ -93,10 +105,41 @@ function Install-Task([string]$Name, [string]$Wrapper, [string]$Description) {
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
     $settings.ExecutionTimeLimit = 'PT0S'
     if ($Apply -and $PSCmdlet.ShouldProcess($Name, 'Register scheduled task')) {
-        Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger -Settings $settings -Description $Description -Force | Out-Null
+        Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger -Settings $settings -Description $Description -Force -ErrorAction Stop | Out-Null
+        if (-not (Get-TaskInfo $Name)) {
+            throw "scheduled task registration did not persist: $Name"
+        }
         Write-Host "installed: $Name"
     } else {
         Write-Host "[dry-run] would register: $Name -> $Wrapper"
+    }
+}
+
+function Install-Startup([string]$Name, [string]$Wrapper) {
+    $path = Join-Path $startupRoot "$Name.vbs"
+    $content = @"
+Set sh = CreateObject("WScript.Shell")
+sh.Run "cmd.exe /c " & Chr(34) & "$Wrapper" & Chr(34), 0, False
+"@
+    if ($Apply -and $PSCmdlet.ShouldProcess($path, 'Write startup launcher')) {
+        New-Item -ItemType Directory -Path $startupRoot -Force | Out-Null
+        Set-Content -LiteralPath $path -Value $content -Encoding Default
+        Write-Host "installed startup: $path"
+    } else {
+        Write-Host "[dry-run] would write startup launcher: $path -> $Wrapper"
+    }
+}
+
+function Uninstall-Startup([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) {
+        Write-Host "not installed: $Path"
+        return
+    }
+    if ($Apply -and $PSCmdlet.ShouldProcess($Path, 'Remove startup launcher')) {
+        Remove-Item -LiteralPath $Path -Force
+        Write-Host "removed: $Path"
+    } else {
+        Write-Host "[dry-run] would remove: $Path"
     }
 }
 
@@ -115,13 +158,22 @@ function Uninstall-Task([string]$Name) {
 }
 
 if ($Action -eq 'Status') {
+    $taskInstalled = [bool](Get-TaskInfo $taskM1) -or [bool](Get-TaskInfo $taskWeb) -or [bool](Get-TaskInfo $taskFeishu)
     [pscustomobject]@{
         root = $Root
         jar = $jar
         python = $pythonExe
+        mode = $Mode
+        startup_dir = $startupRoot
         m1_task = $(if (Get-TaskInfo $taskM1) { (Get-TaskInfo $taskM1).State } else { 'not-installed' })
         web_task = $(if (Get-TaskInfo $taskWeb) { (Get-TaskInfo $taskWeb).State } else { 'not-installed' })
         feishu_task = $(if (Get-TaskInfo $taskFeishu) { (Get-TaskInfo $taskFeishu).State } else { 'not-installed' })
+        task_mode_installed = $taskInstalled
+        startup_launchers = [pscustomobject]@{
+            m1 = (Test-Path -LiteralPath $startupM1)
+            web = (Test-Path -LiteralPath $startupWeb)
+            feishu = (Test-Path -LiteralPath $startupFeishu)
+        }
         wrappers = [pscustomobject]@{
             m1 = (Test-Path -LiteralPath (Join-Path $stateDir 'm1.cmd'))
             web = (Test-Path -LiteralPath (Join-Path $stateDir 'web.cmd'))
@@ -132,9 +184,15 @@ if ($Action -eq 'Status') {
 }
 
 if ($Action -eq 'Uninstall') {
-    Uninstall-Task $taskM1
-    Uninstall-Task $taskWeb
-    Uninstall-Task $taskFeishu
+    if ($Mode -eq 'Task') {
+        Uninstall-Task $taskM1
+        Uninstall-Task $taskWeb
+        Uninstall-Task $taskFeishu
+    } else {
+        Uninstall-Startup $startupM1
+        Uninstall-Startup $startupWeb
+        Uninstall-Startup $startupFeishu
+    }
     if ($Apply -and $PSCmdlet.ShouldProcess($stateDir, 'Remove autostart wrappers')) {
         Remove-Item -LiteralPath $stateDir -Recurse -Force -ErrorAction SilentlyContinue
     } else {
@@ -160,8 +218,13 @@ cd /d "$v2"
 
 $m1Path = New-Wrapper 'm1.cmd' $m1Wrapper
 $webPath = New-Wrapper 'web.cmd' $webWrapper
-Install-Task $taskM1 $m1Path 'Bandi M1 control plane (localhost)'
-Install-Task $taskWeb $webPath 'Bandi local web console (localhost)'
+if ($Mode -eq 'Task') {
+    Install-Task $taskM1 $m1Path 'Bandi M1 control plane (localhost)'
+    Install-Task $taskWeb $webPath 'Bandi local web console (localhost)'
+} else {
+    Install-Startup $taskM1 $m1Path
+    Install-Startup $taskWeb $webPath
+}
 
 if ($IncludeFeishu) {
     $feishuWrapper = @"
@@ -173,7 +236,11 @@ cd /d "$v2"
 "$pythonExe" -m bandi.feishu.service >> "$feishuLog" 2>&1
 "@
     $feishuPath = New-Wrapper 'feishu.cmd' $feishuWrapper
-    Install-Task $taskFeishu $feishuPath 'Bandi Feishu service (requires FEISHU_* env)'
+    if ($Mode -eq 'Task') {
+        Install-Task $taskFeishu $feishuPath 'Bandi Feishu service (requires FEISHU_* env)'
+    } else {
+        Install-Startup $taskFeishu $feishuPath
+    }
 }
 
 Write-Host 'done. Secrets must be configured in the service account environment; this script never writes them.'
