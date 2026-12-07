@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -129,12 +130,23 @@ class AgentRunResult:
 class AgentLoop:
     def __init__(self, provider: Provider, *, executor: ToolExecutor | None = None,
                  config: AgentConfig | None = None, tool_gate: ToolGate | None = None,
-                 tool_ack: Callable[[str, int, dict[str, Any]], None] | None = None):
+                 tool_ack: Callable[[str, int, dict[str, Any]], None] | None = None,
+                 cancel_event: threading.Event | None = None):
         self.provider = provider
         self.executor = executor
         self.config = config or AgentConfig()
         self.tool_gate = tool_gate
         self.tool_ack = tool_ack
+        self.cancel_event = cancel_event
+
+    def _cancel_requested(self) -> bool:
+        return bool(self.cancel_event is not None and self.cancel_event.is_set())
+
+    def _cancelled(self, *, events: list[dict[str, Any]],
+                   attempts: list[dict[str, Any]], usage: Usage) -> AgentRunResult:
+        events.append({"type": "turn_end", "reason": {"kind": "cancelled"}})
+        return self._result("cancelled", events=events, attempts=attempts,
+                            usage=usage, error="cancelled")
 
     def _result(self, reason: str, *, events: list[dict[str, Any]],
                 attempts: list[dict[str, Any]], usage: Usage,
@@ -209,6 +221,8 @@ class AgentLoop:
               events: list[dict[str, Any]], attempts: list[dict[str, Any]],
               usage: Usage, schemas: list[dict[str, Any]]) -> AgentRunResult:
         for turn in range(start_turn, self.config.max_turns + 1):
+            if self._cancel_requested():
+                return self._cancelled(events=events, attempts=attempts, usage=usage)
             try:
                 response: ProviderResponse = self.provider.chat(messages, tools=schemas)
             except ProviderError as exc:
@@ -227,6 +241,8 @@ class AgentLoop:
                 events.append({"type": "error", "message": "model cost budget exceeded"})
                 return self._result("budget_exceeded", events=events, attempts=attempts,
                                     usage=usage, error="budget_exceeded")
+            if self._cancel_requested():
+                return self._cancelled(events=events, attempts=attempts, usage=usage)
 
             events.append({"type": "turn", "turn": turn, "text": response.content})
             tool_calls = list(response.tool_calls)
@@ -253,6 +269,8 @@ class AgentLoop:
             messages.append(assistant_message)
 
             for call in tool_calls:
+                if self._cancel_requested():
+                    return self._cancelled(events=events, attempts=attempts, usage=usage)
                 events.append({"type": "tool_call", "tool": call.name, "args": call.arguments})
                 result = self._run_tool(call, turn=turn, messages=messages,
                                         events=events, attempts=attempts, usage=usage)
@@ -273,6 +291,8 @@ class AgentLoop:
                   events: list[dict[str, Any]], attempts: list[dict[str, Any]],
                   usage: Usage, approval_id: str | None = None):
         """执行一个工具；成功返回 tool result dict，需要挂起/终止时返回 AgentRunResult。"""
+        if self._cancel_requested():
+            return self._cancelled(events=events, attempts=attempts, usage=usage)
         if self.config.allowed_tools is not None and call.name not in self.config.allowed_tools:
             result = {"ok": False, "error": f"tool not allowed: {call.name}"}
             events.append({"type": "tool_result", "tool": call.name, **result})
@@ -286,6 +306,9 @@ class AgentLoop:
             events.append({"type": "error", "message": f"{reason}: {type(exc).__name__}"})
             return self._result(reason, events=events, attempts=attempts,
                                 usage=usage, error=str(exc))
+
+        if self._cancel_requested():
+            return self._cancelled(events=events, attempts=attempts, usage=usage)
 
         decision = str((gate or {}).get("decision") or "allowed")
         if decision == "approval_required":
@@ -307,6 +330,8 @@ class AgentLoop:
             events.append({"type": "error", "message": f"dangerous tool without approval: {call.name}"})
             return self._result("denied", events=events, attempts=attempts,
                                 usage=usage, error="dangerous tool without approval")
+        if self._cancel_requested():
+            return self._cancelled(events=events, attempts=attempts, usage=usage)
         if self.executor is None:
             result = {"ok": False, "error": "no tool executor configured"}
         else:
@@ -329,6 +354,8 @@ class AgentLoop:
                                    "message": f"tool ack failed: {type(exc).__name__}"})
                     return self._result("failed", events=events, attempts=attempts,
                                         usage=usage, error=f"tool ack failed: {exc}")
+            if self._cancel_requested():
+                return self._cancelled(events=events, attempts=attempts, usage=usage)
         events.append({"type": "tool_result", "tool": call.name, **result})
         return result
 

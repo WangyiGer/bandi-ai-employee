@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import subprocess
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -372,6 +374,49 @@ def test_selfdev_prompt_documents_shell_contract():
     assert "不得再运行同一文件" in SELFDEV_SYSTEM_PROMPT
 
 
+class BlockingProvider:
+    def __init__(self):
+        self.started = threading.Event()
+
+    def chat(self, messages, tools=None, **kwargs):
+        self.started.set()
+        time.sleep(0.5)
+        return ProviderResponse(content="不应继续执行", usage=Usage(2, 1, 1))
 
 
+def test_selfdev_cancel_event_skips_review_and_finish(tmp_path):
+    root = make_repo(tmp_path)
+    client = FakeM1()
+    provider = BlockingProvider()
+    cancel = threading.Event()
+    box: dict[str, object] = {}
+
+    def run() -> None:
+        box["result"] = run_selfdev(
+            requirement="读取 README 后汇报",
+            root=root,
+            m1_mode="stub",
+            client=client,
+            provider=provider,
+            max_turns=2,
+            task_id="sd-cancel",
+            run_tests=False,
+            run_dir=tmp_path / "run",
+            worktree_base=tmp_path / "worktrees",
+            cancel_event=cancel,
+        )
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert provider.started.wait(5)
+    cancel.set()
+    thread.join(5)
+    assert thread.is_alive() is False
+    result = box["result"]
+    assert result["status"] == "cancelled"
+    assert result["agent"]["reason_kind"] == "cancelled"
+    assert result["error"] == "cancelled"
+    assert client.tool_calls == []
+    assert client.finished is None
+    assert (tmp_path / "run" / "result.json").is_file()
 

@@ -67,7 +67,21 @@ python -m bandi.local_web --port 18888 --provider openai `
 Invoke-RestMethod http://127.0.0.1:18888/api/health
 ```
 
-预期：`status=ok`、`model_ready=true`、`m1_ready=true`、`provider=openai`。
+预期：`status=ok`、`model_ready=true`、`m1_ready=true`、`provider=openai`；飞书服务在线时另有 `feishu_ready=true` 和小于 30 的 `feishu_age_seconds`。
+
+任务生命周期（当前工作区）：
+
+```powershell
+# 取消排队中、运行中或等待审批的任务
+Invoke-RestMethod -Method Post -ContentType application/json -Body '{}' `
+  http://127.0.0.1:18888/api/tasks/<task-id>/cancel
+
+# 用原参数创建新任务，返回 202 和新 task-id
+Invoke-RestMethod -Method Post -ContentType application/json -Body '{}' `
+  http://127.0.0.1:18888/api/tasks/<task-id>/retry
+```
+
+取消 `waiting_approval` 会先调用 M1 `cancel` 释放预算，再落本地 `cancelled`。取消 `running` 会先置协作取消令牌，M1 无未回执工具时落 `cancelled` 并释放预算；已有 `issued` 工具时落 `outcome_unknown` 且不释放预算，必须人工复核副作用。晚到的 worker 结果不会覆盖取消终态。
 
 ### 3.1 候选包一键预检
 
@@ -79,9 +93,11 @@ Invoke-RestMethod http://127.0.0.1:18888/api/health
 
 成功输出 `ok=true`、`contract_validate=ok`、`m1_status=ok`；脚本会检查端口、解包、执行 `bandi.ops validate`、启动 jar 做健康检查并在 finally 中清理临时目录和进程。
 
-### 3.2 飞书服务（只读 Agent 模式）
+### 3.2 飞书服务（文本 Agent + 危险审批，当前工作区）
 
-普通文本走只读 Agent，`派单:` / `执行:` 保留原确定性调度路径：
+普通文本走只读 Agent，`派单:` / `执行:` 保留原确定性调度路径。当前工作区新增单任务权限前缀：`权限:写 <任务>`、`权限:危险 <任务>`、`权限:写+危险 <任务>`；危险权限不隐含写权限，提升权限不跨消息继承。快捷别名 `改:` / `写:` / `危险:` / `改+危险:` 与对应权限前缀等价。写/危险提交人与审批操作人都必须在非空 `FEISHU_OPERATOR_ALLOWLIST` 中。
+
+Agent 任务和 pending 持久化到 `var/v2/feishu-agent-tasks.db`。危险调用会发送带真实参数的新审批卡；通过、拒绝或过期后结果回到原 chat，第二个危险动作必须重新审批。以下启动方式与 RC.2 相同，但危险审批能力属于后续工作区代码，不在既有 RC.2 zip 中：
 
 ```powershell
 $env:BANDI_M1_URL = "http://127.0.0.1:18080"
@@ -98,7 +114,9 @@ cd .\v2
 python -m bandi.feishu.service
 ```
 
-验收标准：单聊发“你的能力有哪些”，先收到“🤖 已接活”，再收到带回答内容的“✅ 已完成”卡片；M1 日志有对应 run。当前只读，写/删/危险操作尚未接入飞书审批卡。
+也可以回到项目根目录运行 `.\tools\open-feishu-service.ps1`：脚本会检查必需环境变量、选择已安装 `lark-oapi` 的 Python（优先 `v2\.venv`）和 M1，后台启动服务并把 PID/日志写到 `var\feishu-uat\`；`-CheckOnly` 只检查配置与 Python 依赖，`-Stop` 停止服务。
+
+验收标准：单聊发“你的能力有哪些”，先收到“🤖 已接活”，再收到带回答内容的“✅ 已完成”卡片；M1 日志有对应 run。发送 `权限:危险 删除专用测试文件` 时，应先看到带真实 `fs.delete` 参数的审批卡，通过或拒绝后原卡应替换为无按钮的处理结果卡，并收到对应结果卡；旧卡或过期卡应显示“已过期/已处理”。代码与离线测试已覆盖该链路，真实按钮回调仍需以下 UAT 验证。
 
 ## 4. 真实 UAT 用例
 
@@ -158,6 +176,14 @@ python -m bandi.feishu.service
 
 通过标准：全部 DB `ok`；已知 run 状态不变；审计 `ok=true`、`first_bad_seq=null`。
 
+### Agent 危险审批补充回归
+
+- 普通文本要求写文件时仍只有只读工具；`权限:写` 只能影响当前任务，下一条普通消息不得继承权限。
+- 同一任务出现第二个危险动作时必须产生新 approval，旧卡返回失效提示，不能批准新参数。
+- 同一按钮重复点击、不同 event_id 重试均不得重复执行副作用；M1 暂不可达时保留 pending，恢复后可重试。
+- 非白名单用户不能提交写/危险任务，也不能点击 Agent 审批卡。
+- 两个 chat 各有等待任务时，审批和结果必须回到各自 chat；等待审批时重启飞书服务后可沿用原卡继续。
+
 ## 5. 验收签字
 
 正式发布前需记录：
@@ -172,8 +198,8 @@ python -m bandi.feishu.service
 
 ## 6. 当前阻塞
 
-- 真实飞书 Agent 问答回卡尚未触发；U1–U7 尚未执行和签字。
-- `card.action.trigger` 卡片回传回调未验证；飞书写/危险操作还没接审批卡。
+- 飞书长连接已于 2026-12-07 12:39 恢复在线并持续刷新 `var\feishu-uat\service.heartbeat`；真实问答回卡仍需在单聊再发一条验证，U1–U7 尚未执行和签字。
+- Agent 写/危险审批卡及 `card.action.trigger` 续跑已完成代码和离线测试，但真实飞书回调、按钮权限与重试时序未验证。
 - `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。

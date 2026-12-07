@@ -76,7 +76,7 @@ class HttpApiTest {
         HttpResponse<String> response = get("/health");
         assertEquals(200, response.statusCode());
         assertEquals("ok", body(response).get("status"));
-        assertEquals("v0.5.0", body(response).get("contract_version"));
+        assertEquals("v0.5.1", body(response).get("contract_version"));
     }
 
     @Test
@@ -133,6 +133,22 @@ class HttpApiTest {
         HttpResponse<String> done = post("/runs/" + runId + "/finish", finish);
         assertEquals(200, done.statusCode());
         assertEquals("succeeded", body(done).get("status"));
+    }
+
+    @Test
+    void cancelRunningRunOverHttp() throws Exception {
+        String runId = String.valueOf(body(post("/runs", TestSupport.createBody("http-cancel-run-0001"))).get("run_id"));
+        Map<String, Object> start = new LinkedHashMap<>();
+        start.put("idempotency_key", "http-start-cancel-run-0001");
+        start.put("reserve_micro_usd", 100000);
+        assertEquals(200, post("/runs/" + runId + "/start", start).statusCode());
+
+        Map<String, Object> cancel = new LinkedHashMap<>();
+        cancel.put("idempotency_key", "http-cancel-running-0001");
+        HttpResponse<String> response = post("/runs/" + runId + "/cancel", cancel);
+        assertEquals(200, response.statusCode());
+        assertEquals("cancelled", body(response).get("status"));
+        assertEquals(100000L, ((Number) body(response).get("released_micro_usd")).longValue());
     }
 
     @Test

@@ -177,7 +177,7 @@ class StubM1Client:
         return f"{prefix}-stub-{self._seq:04d}"
 
     def health(self) -> dict:
-        return {"status": "ok", "contract_version": "v0.5.0", "mode": "stub"}
+        return {"status": "ok", "contract_version": "v0.5.1", "mode": "stub"}
 
     def create_run(self, idempotency_key: str, dispatch_id: str, assignee: str,
                    capability_tier: int, budget_micro_usd: int,
@@ -200,7 +200,7 @@ class StubM1Client:
                        "remaining": budget_micro_usd},
             "last_event_seq": 1,
             "audit_head": "0" * 64,
-            "contract_version": contract_version or "v0.5.0",
+            "contract_version": contract_version or "v0.5.1",
             "created_at": "2026-12-05T00:00:00+08:00",
             "updated_at": "2026-12-05T00:00:00+08:00",
         }

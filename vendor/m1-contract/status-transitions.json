@@ -1,6 +1,6 @@
 {
   "contract": "m1-contract",
-  "version": "v0.5.0",
+  "version": "v0.5.1",
   "states": [
     "created",
     "running",
@@ -32,6 +32,12 @@
       "to": "waiting_approval",
       "allowed": true,
       "remark": "危险工具：running -> waiting_approval"
+    },
+    {
+      "from": "running",
+      "to": "cancelled",
+      "allowed": true,
+      "remark": "人工中止：running -> cancelled（仅无未回执 attempt；有 issued 先落 outcome_unknown）"
     },
     {
       "from": "waiting_approval",

@@ -112,7 +112,7 @@ Connector 的 PATE admission 返回 `Proceed / Ask / Defer / Quarantine / Block`
 | 计划审批 | Camelot planning -> approve -> executing | 当前只有 submit -> run -> approval | 缺 plan 阶段 | 后续引入 |
 | 问题持久化 | Camelot question 必须写 TaskMessage | 当前 agent 可直接输出文本 | 问题可能丢失 | 后续引入 |
 | 额度暂停 | Camelot paused + paused_until | 当前预算不足直接失败 | 长任务无法等待额度恢复 | 后续评估 |
-| 停止权 | Connector Cease 独立于模型 | M1 只能在 waiting_approval/outcome_unknown cancel | running 中无法 cancel | 后续补控制面停止 |
+| 停止权 | Connector Cease 独立于模型 | M1 已支持 `running -> cancelled`（无未回执工具）和 `running -> outcome_unknown`（有 issued）；本地 Web 对 `queued/running/waiting_approval` 均可取消 | 运行中协作取消已落地；真实模型长任务取消仍需 UAT |
 | 多端同步 | HumanLayer daemon/桌面/Web | 当前单机 Web | 不是当前阶段重点 | 暂不引入 |
 
 ## 4. 本轮已落地
@@ -153,7 +153,7 @@ M1 的 `approvals` 表新增：
 
 1. **Governor 的 L1-L5 自治预算**：需要长期运行样本、SLO 定义和降级/升级策略，当前本地闭环样本不足以校准；强行引入会变成“拍脑袋等级”。建议在 M5 有稳定运行数据后再做。
 2. **Camelot 的完整 plan 阶段**：会改变当前任务 API 和 UI 的信息架构，属于产品级变更；本轮先把审批范围补安全，再单独设计 plan/approve/execute 三段式。
-3. **Connector 的 Cease**：需要控制面新增“运行中取消”能力，涉及 worker 进程、模型调用中断和 side effect 收尾；当前 M1 的 cancel 只允许 `waiting_approval/outcome_unknown`，直接放开会有 `outcome_unknown` 风险。
+3. **Connector 的 Cease**：本轮已补控制面运行中取消：M1 新增 `running -> cancelled`，无未回执 attempt 时干净取消并释放预算，有 issued 时落 `outcome_unknown`；V2 `AgentLoop` 用每任务取消令牌在模型/工具边界停止，本地 Web 已把 `running` 纳入取消入口。真实模型长任务中断和自开发取消仍需 UAT。
 4. **OpenEmployee 的签名审计**：当前 hash chain 已能发现篡改，签名需要密钥管理和轮换，暂不作为本轮范围。
 5. **HumanLayer 的多端同步/daemon**：当前是单机闭环，多端同步不是瓶颈。
 

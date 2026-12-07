@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import threading
 import time
 import uuid
 
@@ -70,6 +71,19 @@ def _output(client, run_id: str, result) -> dict:
             "result": result.to_dict(),
             "exit_code": 2,
         }
+    if result.reason_kind == "cancelled":
+        # M1 已由取消接口推进到 cancelled/outcome_unknown；这里不能再 finish，
+        # 否则会把终止态改成非法转移或覆盖真实结果。
+        return {
+            "run_id": run_id,
+            "status": "cancelled",
+            "reason": result.reason_kind,
+            "content": "",
+            "attempts": result.attempts,
+            "usage": result.to_dict()["usage"],
+            "error": "cancelled",
+            "exit_code": 1,
+        }
     finish = client.finish_run(run_id, f"finish-{run_id}", result.outcome, 0, result.attempts)
     return {
         "run_id": run_id,
@@ -88,7 +102,7 @@ def run_task(*, task: str, model: str = "qwen3:4b",
              m1_mode: str = config.M1_MODE, write: bool = False,
              max_turns: int = 12, budget: int = config.DEFAULT_BUDGET_MICRO_USD,
              client=None, dangerous: bool = False, on_run=None,
-             provider=None) -> dict:
+             provider=None, cancel_event: threading.Event | None = None) -> dict:
     config.ensure_dirs()
     client = client or _client(m1_mode)
     suffix = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}"
@@ -119,6 +133,7 @@ def run_task(*, task: str, model: str = "qwen3:4b",
             task_text=task,
             boundary={"allow": ["."], "deny": [".git", "var", ".env"]},
             config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
+            cancel_event=cancel_event,
         )
         output = _output(client, run_id, result)
         completed = True
@@ -133,7 +148,7 @@ def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b
                 base_url: str = "http://127.0.0.1:11434/v1",
                 m1_mode: str = config.M1_MODE, write: bool = False,
                 max_turns: int = 12, dangerous: bool = False, client=None,
-                provider=None) -> dict:
+                provider=None, cancel_event: threading.Event | None = None) -> dict:
     """审批通过后从 pending 继续；M1 必须已经 resolve_approval(approved)。"""
     client = client or _client(m1_mode)
     allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
@@ -147,6 +162,7 @@ def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b
             config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
             tool_gate=gate,
             tool_ack=gate.ack,
+            cancel_event=cancel_event,
         )
         result = loop.resume(pending, approval_id=pending.get("approval_id"))
         output = _output(client, run_id, result)

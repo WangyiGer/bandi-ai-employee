@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
 import threading
 import time
+import urllib.error
 import urllib.request
 
+import pytest
+
+from bandi import config
 from bandi.local_web import LocalTaskService, TaskStore, make_server
-from bandi.errors import ConflictError
+from bandi.errors import ConflictError, TaskStateError
 
 
 def fake_runner(**kwargs):
@@ -30,8 +36,18 @@ class FakeClient:
         self.calls = []
 
     def resolve_approval(self, run_id, approval_id, decision, operator, key):
-        self.calls.append((run_id, approval_id, decision, operator))
+        self.calls.append((run_id, approval_id, decision, operator, key))
         return {"run_status": "running"}
+
+
+class CancelClient(FakeClient):
+    def __init__(self):
+        super().__init__()
+        self.cancel_calls = []
+
+    def cancel_run(self, run_id, idempotency_key, reason="manual_cancel"):
+        self.cancel_calls.append((run_id, idempotency_key, reason))
+        return {"run_id": run_id, "status": "cancelled", "released_micro_usd": 0}
 
 
 class ExpiredClient(FakeClient):
@@ -140,6 +156,29 @@ def test_health_reports_unreachable_model(tmp_path):
         assert health["status"] == "degraded"
         assert health["model_ready"] is False
         assert "URLError" in health["dependency_error"] or "Connection" in health["dependency_error"]
+    finally:
+        service.close()
+
+
+def test_health_reports_feishu_heartbeat(tmp_path, monkeypatch):
+    heartbeat = tmp_path / "service.heartbeat"
+    monkeypatch.setattr(config, "FEISHU_HEARTBEAT", heartbeat)
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
+    try:
+        missing = service._feishu_status()
+        assert missing["feishu_ready"] is False
+        assert missing["feishu_age_seconds"] is None
+
+        heartbeat.write_text('{"pid": 1, "ts": 0}', encoding="utf-8")
+        fresh = service._feishu_status()
+        assert fresh["feishu_ready"] is True
+        assert fresh["feishu_age_seconds"] is not None
+
+        old = time.time() - 60
+        os.utime(heartbeat, (old, old))
+        stale = service._feishu_status()
+        assert stale["feishu_ready"] is False
+        assert stale["feishu_age_seconds"] >= 30
     finally:
         service.close()
 
@@ -262,6 +301,54 @@ def test_http_health_and_submit(tmp_path):
         service.close()
 
 
+def test_http_approval_binds_run_and_approval_ids(tmp_path):
+    client = FakeClient()
+    service = LocalTaskService(runner=fake_waiting, resumer=fake_resume,
+                               db_path=tmp_path / "tasks.db", client=client)
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def post(payload):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/tasks/{record['id']}/approve",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read())
+
+    try:
+        record = service.submit("删旧日志", write=True, dangerous=True)
+        assert wait_done(service, record["id"])["status"] == "waiting_approval"
+
+        status, body = post({
+            "decision": "approved", "run_id": "run-stale", "approval_id": "apv-1",
+        })
+        assert status == 400
+        assert "does not match" in body["error"]
+        assert client.calls == []
+
+        status, body = post({
+            "decision": "approved", "run_id": "run-wait", "approval_id": "apv-1",
+        })
+        assert status == 200
+        assert body["status"] in ("running", "succeeded")
+        assert client.calls[0][:4] == (
+            "run-wait", "apv-1", "approved", "local-ui",
+        )
+        assert wait_done(service, record["id"])["status"] == "succeeded"
+    finally:
+        server.shutdown()
+        server.server_close()
+        service.close()
+
+
 def test_approval_resumes_task(tmp_path):
     client = FakeClient()
     service = LocalTaskService(runner=fake_waiting, resumer=fake_resume,
@@ -276,6 +363,7 @@ def test_approval_resumes_task(tmp_path):
         assert done["status"] == "succeeded"
         assert done["result"]["content"] == "approved done"
         assert client.calls[0][2] == "approved"
+        assert client.calls[0][4] == f"local-approval-{record['id']}-apv-1-approved"
     finally:
         service.close()
 
@@ -344,6 +432,321 @@ def test_expired_approval_marks_task_cancelled(tmp_path):
         assert "超时" in (expired.get("error") or "")
         assert expired["result"]["status"] == "cancelled"
     finally:
+        service.close()
+
+
+def test_cancel_waiting_task_is_rejected_while_approval_is_inflight(tmp_path):
+    client = SlowApproveClient()
+    service = LocalTaskService(runner=fake_waiting, resumer=fake_resume,
+                               db_path=tmp_path / "tasks.db", client=client)
+    outcome = {}
+    worker = threading.Thread(target=lambda: outcome.update(
+        service.approve(record["id"], "approved")))
+    started = False
+    try:
+        record = service.submit("删旧日志", write=True, dangerous=True)
+        wait_done(service, record["id"])
+        worker.start()
+        started = True
+        assert client.entered.wait(1)
+        with pytest.raises(TaskStateError, match="approval is being processed"):
+            service.cancel(record["id"])
+    finally:
+        client.release.set()
+        if started:
+            worker.join(2)
+        service.close()
+
+
+def test_cancel_queued_task_never_runs(tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+    ran = []
+
+    def blocking_runner(**kwargs):
+        ran.append(kwargs["task"])
+        entered.set()
+        release.wait(3)
+        return fake_runner(**kwargs)
+
+    service = LocalTaskService(runner=blocking_runner, max_workers=1,
+                               db_path=tmp_path / "tasks.db")
+    try:
+        first = service.submit("先占住 worker")
+        assert entered.wait(1)
+        second = service.submit("这个任务应被取消")
+        cancelled = service.cancel(second["id"])
+        assert cancelled["status"] == "cancelled"
+        assert "未开始执行" in cancelled["error"]
+        assert ran == ["先占住 worker"]
+
+        release.set()
+        assert wait_done(service, first["id"])["status"] == "succeeded"
+        assert wait_done(service, second["id"])["status"] == "cancelled"
+    finally:
+        release.set()
+        service.close()
+
+
+def test_cancel_waiting_approval_releases_m1_and_marks_cancelled(tmp_path):
+    client = CancelClient()
+    service = LocalTaskService(runner=fake_waiting, db_path=tmp_path / "tasks.db",
+                               client=client)
+    try:
+        record = service.submit("删旧日志", write=True, dangerous=True)
+        assert wait_done(service, record["id"])["status"] == "waiting_approval"
+        cancelled = service.cancel(record["id"], reason="不需要了")
+        assert cancelled["status"] == "cancelled"
+        assert cancelled["error"] == "已取消：不需要了"
+        assert cancelled["result"]["cancel"]["reason"] == "不需要了"
+        assert client.cancel_calls[0][0] == "run-wait"
+        assert client.cancel_calls[0][2] == "不需要了"
+    finally:
+        service.close()
+
+
+def test_cancel_running_task_signals_worker_and_cancels_m1(tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+    client = CancelClient()
+
+    def blocking_runner(**kwargs):
+        kwargs["on_run"]("run-running")
+        entered.set()
+        assert kwargs["cancel_event"].wait(2)
+        release.wait(3)
+        return {"status": "cancelled", "run_id": "run-running",
+                "error": "cancelled", "attempts": [], "usage": {}}
+
+    service = LocalTaskService(runner=blocking_runner, max_workers=1,
+                               db_path=tmp_path / "tasks.db", client=client)
+    try:
+        record = service.submit("运行中取消")
+        assert entered.wait(1)
+        cancelled = service.cancel(record["id"])
+        assert cancelled["status"] == "cancelled"
+        assert "运行中" in cancelled["error"]
+        assert client.cancel_calls[0][0] == "run-running"
+    finally:
+        release.set()
+        service.close()
+
+
+class OutcomeUnknownCancelClient(CancelClient):
+    def cancel_run(self, run_id, idempotency_key, reason="manual_cancel"):
+        self.cancel_calls.append((run_id, idempotency_key, reason))
+        return {"run_id": run_id, "status": "outcome_unknown",
+                "reason": "unacked_attempts", "released_micro_usd": 0}
+
+
+def test_cancel_running_with_issued_attempt_keeps_outcome_unknown(tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+    client = OutcomeUnknownCancelClient()
+
+    def blocking_runner(**kwargs):
+        kwargs["on_run"]("run-unknown-running")
+        entered.set()
+        assert kwargs["cancel_event"].wait(2)
+        release.wait(3)
+        return {"status": "cancelled", "run_id": "run-unknown-running",
+                "error": "cancelled", "attempts": [], "usage": {}}
+
+    service = LocalTaskService(runner=blocking_runner, max_workers=1,
+                               db_path=tmp_path / "tasks.db", client=client)
+    try:
+        record = service.submit("运行中取消但有工具在飞")
+        assert entered.wait(1)
+        cancelled = service.cancel(record["id"])
+        assert cancelled["status"] == "outcome_unknown"
+        assert "结果未知" in cancelled["error"]
+        release.set()
+        deadline = time.time() + 3
+        while service._workers and time.time() < deadline:
+            time.sleep(0.01)
+        kept = service.get(record["id"])
+        assert kept["status"] == "outcome_unknown"
+        assert "结果未知" in kept["error"]
+    finally:
+        release.set()
+        service.close()
+
+
+def test_retry_failed_task_clones_params_and_context(tmp_path):
+    calls = []
+
+    def flaky_runner(**kwargs):
+        calls.append(kwargs["task"])
+        if len(calls) == 1:
+            return {"status": "failed", "error": "boom", "run_id": "run-fail"}
+        return fake_runner(**kwargs)
+
+    service = LocalTaskService(runner=flaky_runner, db_path=tmp_path / "tasks.db")
+    try:
+        record = service.submit(
+            "重试我", write=True, context={"channel": "feishu", "chat_id": "oc_1"})
+        failed = wait_done(service, record["id"])
+        assert failed["status"] == "failed"
+
+        retry = service.retry(record["id"])
+        assert retry["id"] != record["id"]
+        assert retry["task"] == "重试我"
+        assert retry["write"] is True
+        assert retry["context"]["retry_of"] == record["id"]
+        assert retry["context"]["channel"] == "feishu"
+
+        done = wait_done(service, retry["id"])
+        assert done["status"] == "succeeded"
+        assert len(calls) == 2
+    finally:
+        service.close()
+
+
+def test_retry_outcome_unknown_requires_manual_review(tmp_path):
+    def unknown_runner(**kwargs):
+        return {"status": "outcome_unknown", "run_id": "run-unknown"}
+
+    service = LocalTaskService(runner=unknown_runner, db_path=tmp_path / "tasks.db")
+    try:
+        record = service.submit("结果未知")
+        assert wait_done(service, record["id"])["status"] == "outcome_unknown"
+        with pytest.raises(TaskStateError, match="manual review"):
+            service.retry(record["id"])
+    finally:
+        service.close()
+
+
+def test_retry_rejects_unfinished_task(tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocking_runner(**kwargs):
+        entered.set()
+        release.wait(3)
+        return fake_runner(**kwargs)
+
+    service = LocalTaskService(runner=blocking_runner, max_workers=1,
+                               db_path=tmp_path / "tasks.db")
+    try:
+        record = service.submit("还没结束")
+        assert entered.wait(1)
+        with pytest.raises(TaskStateError, match="finished"):
+            service.retry(record["id"])
+    finally:
+        release.set()
+        service.close()
+
+
+def test_http_cancel_waiting_task(tmp_path):
+    client = CancelClient()
+    service = LocalTaskService(runner=fake_waiting, db_path=tmp_path / "tasks.db",
+                               client=client)
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def post(task_id, action, payload=None):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/tasks/{task_id}/{action}",
+            data=json.dumps(payload or {}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read())
+
+    try:
+        record = service.submit("删旧日志", write=True, dangerous=True)
+        assert wait_done(service, record["id"])["status"] == "waiting_approval"
+        status, body = post(record["id"], "cancel")
+        assert status == 200
+        assert body["status"] == "cancelled"
+    finally:
+        server.shutdown()
+        server.server_close()
+        service.close()
+
+
+def test_http_retry_returns_new_task(tmp_path):
+    calls = []
+
+    def flaky_runner(**kwargs):
+        calls.append(kwargs["task"])
+        if len(calls) == 1:
+            return {"status": "failed", "error": "boom"}
+        return fake_runner(**kwargs)
+
+    service = LocalTaskService(runner=flaky_runner, db_path=tmp_path / "tasks.db")
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/tasks",
+            data=json.dumps({"task": "重试路由"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            record = json.loads(response.read())
+        assert wait_done(service, record["id"])["status"] == "failed"
+
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/tasks/{record['id']}/retry",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert response.status == 202
+            retried = json.loads(response.read())
+        assert retried["id"] != record["id"]
+        assert wait_done(service, retried["id"])["status"] == "succeeded"
+    finally:
+        server.shutdown()
+        server.server_close()
+        service.close()
+
+
+def test_http_cancel_running_task_returns_200(tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+    client = CancelClient()
+
+    def blocking_runner(**kwargs):
+        kwargs["on_run"]("run-http-running")
+        entered.set()
+        assert kwargs["cancel_event"].wait(2)
+        release.wait(3)
+        return {"status": "cancelled", "run_id": "run-http-running",
+                "error": "cancelled", "attempts": [], "usage": {}}
+
+    service = LocalTaskService(runner=blocking_runner, max_workers=1,
+                               db_path=tmp_path / "tasks.db", client=client)
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        record = service.submit("运行中")
+        assert entered.wait(1)
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/tasks/{record['id']}/cancel",
+            data=b"{}", headers={"Content-Type": "application/json"}, method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert response.status == 200
+            body = json.loads(response.read())
+        assert body["status"] == "cancelled"
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
         service.close()
 
 
@@ -471,3 +874,220 @@ def test_develop_receives_configured_provider(tmp_path):
         assert health["model_ready"] is True
     finally:
         service.close()
+
+
+def test_update_listener_runs_after_commit_and_before_worker(tmp_path):
+    updates = []
+    started = []
+
+    def listener(record):
+        updates.append((record["status"], list(started)))
+        if record["status"] == "queued":
+            raise RuntimeError("notification unavailable")
+
+    def runner(**kwargs):
+        started.append(True)
+        return fake_runner(**kwargs)
+
+    service = LocalTaskService(runner=runner, db_path=tmp_path / "tasks.db",
+                               on_update=listener)
+    try:
+        record = service.submit("通知顺序", context={"channel": "feishu", "chat_id": "oc_1"})
+        done = wait_done(service, record["id"])
+        deadline = time.time() + 2
+        while updates[-1][0] != "succeeded" and time.time() < deadline:
+            time.sleep(0.01)
+        assert updates[0] == ("queued", [])
+        assert updates[-1][0] == "succeeded"
+        assert done["context"] == {"channel": "feishu", "chat_id": "oc_1"}
+    finally:
+        service.close()
+
+
+def test_task_store_migrates_context_for_existing_database(tmp_path):
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        """CREATE TABLE tasks (
+            id TEXT PRIMARY KEY, task TEXT NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'task', write INTEGER NOT NULL DEFAULT 0,
+            dangerous INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
+            created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT,
+            run_id TEXT, result_json TEXT, error TEXT
+        )"""
+    )
+    conn.execute(
+        "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ("task-old", "旧任务", "task", 0, 0, "succeeded", "2026-12-07",
+         None, None, "run-old", None, None),
+    )
+    conn.commit()
+    conn.close()
+
+    store = TaskStore(path)
+    try:
+        restored = store.get("task-old")
+        assert restored["context"] == {}
+        assert restored["status"] == "succeeded"
+    finally:
+        store.close()
+
+
+def test_approval_expected_ids_reject_stale_card(tmp_path):
+    client = FakeClient()
+    service = LocalTaskService(runner=fake_waiting, resumer=fake_resume,
+                               db_path=tmp_path / "tasks.db", client=client)
+    try:
+        record = service.submit("删旧日志", dangerous=True)
+        wait_done(service, record["id"])
+        try:
+            service.approve(record["id"], "approved", expected_run_id="run-wait",
+                            expected_approval_id="apv-old")
+        except ValueError as exc:
+            assert "does not match" in str(exc)
+        else:
+            raise AssertionError("stale approval was accepted")
+        assert client.calls == []
+        assert service.get(record["id"])["status"] == "waiting_approval"
+    finally:
+        service.close()
+
+
+def test_task_query_paginates_filters_and_validates(tmp_path):
+    path = tmp_path / "tasks.db"
+    store = TaskStore(path)
+    for index in range(25):
+        record = _interrupted_record(f"task-{index:02d}")
+        record["task"] = f"任务 {index:02d}"
+        record["status"] = "succeeded" if index % 2 == 0 else "failed"
+        record["created_at"] = f"2026-12-07T00:00:{index:02d}+08:00"
+        store.create(record)
+    store.close()
+
+    service = LocalTaskService(runner=fake_runner, db_path=path)
+    try:
+        first = service.query_tasks(page=1, page_size=10)
+        assert first["total"] == 25
+        assert first["pages"] == 3
+        assert [item["id"] for item in first["tasks"]] == [
+            f"task-{index:02d}" for index in range(24, 14, -1)
+        ]
+        third = service.query_tasks(page=3, page_size=10)
+        assert len(third["tasks"]) == 5
+        assert third["tasks"][-1]["id"] == "task-00"
+
+        failed = service.query_tasks(page=1, page_size=10, status="failed")
+        assert failed["total"] == 12
+        assert failed["pages"] == 2
+        assert all(item["status"] == "failed" for item in failed["tasks"])
+        second = service.query_tasks(page=2, page_size=10, status="failed")
+        assert [item["id"] for item in second["tasks"]] == ["task-03", "task-01"]
+
+        for kwargs in ({"page": 0}, {"page_size": 0}, {"page_size": 101},
+                       {"status": "not_a_status"}):
+            try:
+                service.query_tasks(**kwargs)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"invalid query accepted: {kwargs}")
+    finally:
+        service.close()
+
+
+def test_http_task_list_supports_pagination_and_filters(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
+    first = service.submit("第一条")
+    wait_done(service, first["id"])
+    second = service.submit("第二条")
+    wait_done(service, second["id"])
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def get(path):
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=3) as response:
+            return json.loads(response.read())
+
+    try:
+        page1 = get("/api/tasks?page=1&page_size=1&status=succeeded")
+        page2 = get("/api/tasks?page=2&page_size=1&status=succeeded")
+        assert page1["total"] == page2["total"] == 2
+        assert page1["pages"] == page2["pages"] == 2
+        assert len(page1["tasks"]) == len(page2["tasks"]) == 1
+        assert page1["tasks"][0]["id"] != page2["tasks"][0]["id"]
+        empty = get("/api/tasks?status=failed")
+        assert empty["total"] == 0
+        assert empty["tasks"] == []
+        try:
+            get("/api/tasks?page_size=101")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+        else:
+            raise AssertionError("invalid page_size was accepted")
+    finally:
+        server.shutdown()
+        server.server_close()
+        service.close()
+
+
+def test_http_recovery_scans_active_tasks_beyond_first_page(tmp_path):
+    path = tmp_path / "tasks.db"
+    store = TaskStore(path)
+    for index in range(30):
+        record = _interrupted_record(f"task-recover-{index:02d}")
+        record["status"] = "running" if index < 25 else "succeeded"
+        record["created_at"] = f"2026-12-07T00:00:{index:02d}+08:00"
+        store.create(record)
+    store.close()
+
+    client = RecoveryClient("running")
+    service = LocalTaskService(runner=fake_runner, db_path=path,
+                               m1_mode="http", client=client)
+    try:
+        assert service.recovery["count"] == 25
+        records = service.list()
+        assert sum(item["status"] == "failed" for item in records) == 25
+        assert sum(item["status"] == "succeeded" for item in records) == 5
+        page = service.query_tasks(page=2, page_size=20)
+        assert page["total"] == 30
+        assert len(page["tasks"]) == 10
+    finally:
+        service.close()
+
+
+def test_close_waits_for_result_listener(tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def listener(record):
+        if record["status"] == "succeeded":
+            entered.set()
+            release.wait(3)
+
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db",
+                               on_update=listener)
+    closer = None
+    try:
+        record = service.submit("等待通知完成")
+        assert entered.wait(2)
+        closer = threading.Thread(target=service.close)
+        closer.start()
+        time.sleep(0.05)
+        assert closer.is_alive()
+        release.set()
+        closer.join(2)
+        assert not closer.is_alive()
+        try:
+            service.submit("关闭后任务")
+        except ValueError as exc:
+            assert "closed" in str(exc)
+        else:
+            raise AssertionError("closed service accepted a task")
+    finally:
+        release.set()
+        if closer is not None:
+            closer.join(2)
+        else:
+            service.close()

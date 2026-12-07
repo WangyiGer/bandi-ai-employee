@@ -29,6 +29,10 @@ class M1InteractionError(BandiError):
         return prefix + super().__str__()
 
 
+class TaskStateError(BandiError):
+    """本地任务状态不允许当前操作（例如运行中取消、重试未结束任务）。"""
+
+
 class NotFoundError(M1InteractionError):
     """M1 明确返回 404。"""
 

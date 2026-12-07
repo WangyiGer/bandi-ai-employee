@@ -10,9 +10,9 @@ from bandi.errors import ContractError
 
 
 def test_contract_versions_and_counts(contract):
-    assert contract.version == "v0.5.0"
+    assert contract.version == "v0.5.1"
     assert len(contract.states) == 9
-    assert len(contract.transitions) == 11
+    assert len(contract.transitions) == 12
     assert len(contract.forbidden) == 1
 
 

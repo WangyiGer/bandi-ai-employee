@@ -34,7 +34,7 @@ public final class TestSupport {
         body.put("assignee", "coder-01");
         body.put("capability_tier", 2);
         body.put("budget_micro_usd", 500000);
-        body.put("contract_version", "v0.5.0");
+        body.put("contract_version", "v0.5.1");
         body.put("source", "verify");
         return body;
     }

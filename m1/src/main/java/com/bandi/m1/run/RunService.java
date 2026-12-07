@@ -234,7 +234,23 @@ public final class RunService {
                 return stored.get();
             }
             Run run = requireRun(connection, runId);
-            if (!List.of("waiting_approval", "outcome_unknown").contains(run.status())) {
+            if ("running".equals(run.status()) && SideEffectService.hasIssued(connection, runId)) {
+                // 已经发出的工具可能产生副作用，不能伪装成干净取消。
+                transition(connection, run, "outcome_unknown");
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("reason", "unacked_attempts");
+                payload.put("from_status", "running");
+                payload.put("requested_status", "cancelled");
+                AuditChain.append(connection, runId, "outcome_unknown", payload);
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("run_id", runId);
+                response.put("status", "outcome_unknown");
+                response.put("reason", "unacked_attempts");
+                response.put("released_micro_usd", 0L);
+                IdempotencyStore.put(connection, scope, key, response);
+                return response;
+            }
+            if (!List.of("waiting_approval", "running", "outcome_unknown").contains(run.status())) {
                 throw illegalTransition(run, "cancelled");
             }
             transition(connection, run, "cancelled");

@@ -1,4 +1,5 @@
 var/
+v2/.venv/
 m1/target/
 **/__pycache__/
 .pytest_cache/

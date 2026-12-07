@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -10,9 +11,10 @@ from bandi.feishu.longconn import LarkLongConnection  # noqa: E402
 
 
 class FakeGateway:
-    def __init__(self):
+    def __init__(self, card=None):
         self.messages = []
         self.cards = []
+        self.card = card
 
     def handle_message_event(self, event):
         self.messages.append(event)
@@ -20,7 +22,7 @@ class FakeGateway:
 
     def handle_card_action(self, event):
         self.cards.append(event)
-        return {"toast": "已放行", "decision": "approved"}
+        return {"toast": "已放行", "decision": "approved", "card": self.card}
 
 
 def make_connection(gateway, allowlist=None):
@@ -43,12 +45,13 @@ def message_event(event_id="evt-1", open_id="ou_user", sender_type="user"):
     )
 
 
-def card_event(open_id="ou_user"):
+def card_event(open_id="ou_user", value=None):
     return SimpleNamespace(
         header=SimpleNamespace(event_id="evt-card-1"),
         event=SimpleNamespace(
             operator=SimpleNamespace(open_id=open_id),
-            action=SimpleNamespace(value={"kind": "run_approval", "decision": "approved"}),
+            action=SimpleNamespace(
+                value=value or {"kind": "run_approval", "decision": "approved"}),
         ),
     )
 
@@ -96,3 +99,39 @@ def test_card_allowlist_blocks_before_gateway():
     response = connection._on_card(card_event("ou_other"))
     assert gateway.cards == []
     assert "无权限" in response.toast.content
+
+
+def test_agent_approval_value_is_passed_through():
+    gateway = FakeGateway()
+    connection = make_connection(gateway, allowlist={"ou_owner"})
+    value = {"kind": "agent_approval", "task_id": "task-1", "run_id": "run-1",
+             "approval_id": "apv-1", "decision": "approved"}
+    response = connection._on_card(card_event("ou_owner", value=value))
+    assert gateway.cards[0]["action"]["value"] == value
+    assert gateway.cards[0]["operator"]["open_id"] == "ou_owner"
+    assert response.toast.content == "已放行"
+
+
+def test_card_callback_replaces_original_card():
+    replacement = {
+        "header": {"title": {"tag": "plain_text", "content": "已通过"}},
+        "elements": [{"tag": "div", "text": {"tag": "lark_md", "content": "处理完成"}}],
+    }
+    gateway = FakeGateway(card=replacement)
+    connection = make_connection(gateway, allowlist={"ou_owner"})
+    response = connection._on_card(card_event("ou_owner"))
+    assert response.card.type == "raw"
+    assert response.card.data == replacement
+    from lark_oapi.core.json import JSON
+    payload = JSON.marshal(response)
+    assert '"type": "raw"' in payload
+    assert '"card": {' in payload
+
+
+def test_card_action_value_accepts_json_string():
+    gateway = FakeGateway()
+    connection = make_connection(gateway, allowlist={"ou_owner"})
+    value = {"kind": "agent_approval", "task_id": "task-1", "run_id": "run-1",
+             "approval_id": "apv-1", "decision": "approved"}
+    connection._on_card(card_event("ou_owner", value=json.dumps(value)))
+    assert gateway.cards[0]["action"]["value"] == value

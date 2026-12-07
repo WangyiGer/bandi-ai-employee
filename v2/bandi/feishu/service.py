@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import threading
@@ -18,7 +19,7 @@ from ..errors import NotWiredError
 from ..governance.gate import GovernanceGate
 from ..governance.store import GovernanceStore
 from ..ledger import JsonlLedger
-from ..local_agent import run_task
+from ..local_web import LocalTaskService
 from ..m1client import HttpM1Client
 from ..scheduler.scheduler import PendingStore, Scheduler
 from ..startup import validate
@@ -30,6 +31,22 @@ from .outbox import CardOutbox, DeadletterStore
 from .transport import LarkTransport
 
 logger = logging.getLogger("bandi.service")
+
+
+def write_heartbeat(path) -> None:
+    """刷新服务心跳；本地控制台用它区分“进程活着”和“长连接真的在线”。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"pid": os.getpid(), "ts": time.time()}),
+                    encoding="utf-8")
+
+
+def heartbeat_loop(path, stop: threading.Event, interval: float = 5.0) -> None:
+    while not stop.is_set():
+        try:
+            write_heartbeat(path)
+        except OSError:
+            logger.warning("cannot write feishu heartbeat: %s", path)
+        stop.wait(interval)
 
 
 def build_service():
@@ -48,6 +65,7 @@ def build_service():
     gateway = FeishuGateway(queue, GovernanceGate(store), dedup, outbox,
                             client=client, scheduler=scheduler)
     agent_provider_name = os.environ.get("FEISHU_AGENT_PROVIDER", "").strip()
+    agent_service = None
     if agent_provider_name:
         agent_model = os.environ.get("FEISHU_AGENT_MODEL", "deepseek-chat")
         agent_base_url = os.environ.get("FEISHU_AGENT_BASE_URL", "https://api.deepseek.com")
@@ -58,13 +76,17 @@ def build_service():
             agent_provider_name, model=agent_model, base_url=agent_base_url,
             timeout=agent_timeout, api_key_env=agent_key_env,
         )
-        gateway.enable_agent(
-            agent_runner=run_task, agent_provider=provider, agent_model=agent_model,
-            agent_base_url=agent_base_url, agent_max_turns=agent_max_turns,
+        agent_service = LocalTaskService(
+            model=agent_model, base_url=agent_base_url, m1_mode="http",
+            max_turns=agent_max_turns, max_workers=config.POOL_SIZE,
+            db_path=config.FEISHU_AGENT_DB, client=client, provider=provider,
+            provider_name=agent_provider_name,
         )
+        gateway.enable_agent(agent_service=agent_service,
+                             operator_allowlist=config.feishu_operator_allowlist())
         logger.info("feishu agent mode enabled: provider=%s model=%s",
                     agent_provider_name, agent_model)
-    return client, store, queue, dedup, outbox, pending, scheduler, gateway
+    return client, store, queue, dedup, outbox, pending, scheduler, gateway, agent_service
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -83,12 +105,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     client = None
-    store = queue = pending = scheduler = outbox = None
+    store = queue = pending = scheduler = outbox = agent_service = None
+    heartbeat_stop = None
+    heartbeat_thread = None
     try:
-        client, store, queue, _, outbox, pending, scheduler, gateway = build_service()
+        client, store, queue, _, outbox, pending, scheduler, gateway, agent_service = build_service()
         recovery = scheduler.recover_interrupted()
         logger.info("recovered: %s", recovery)
         stop = threading.Event()
+        heartbeat_stop = threading.Event()
+        try:
+            write_heartbeat(config.FEISHU_HEARTBEAT)
+        except OSError:
+            logger.warning("cannot write feishu heartbeat: %s", config.FEISHU_HEARTBEAT)
+        heartbeat_thread = threading.Thread(
+            target=heartbeat_loop,
+            args=(config.FEISHU_HEARTBEAT, heartbeat_stop),
+            name="bandi-heartbeat",
+            daemon=True,
+        )
+        heartbeat_thread.start()
 
         def tick_loop():
             while not stop.wait(args.tick_interval):
@@ -112,8 +148,14 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("not wired: %s", exc)
         return 2
     finally:
+        if heartbeat_stop is not None:
+            heartbeat_stop.set()
+        if heartbeat_thread is not None:
+            heartbeat_thread.join(timeout=2)
         if scheduler is not None:
             scheduler.pending.close()
+        if agent_service is not None:
+            agent_service.close()
         if store is not None:
             store.close()
         if outbox is not None:

@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(os.environ.get("BANDI_ROOT", Path(__file__).resolve().parents[2])).resolve()
 V2 = ROOT / "v2"
 VAR = Path(os.environ.get("BANDI_VAR", ROOT / "var")).resolve()
+FEISHU_UAT_DIR = Path(os.environ.get("BANDI_FEISHU_UAT_DIR", ROOT / "var" / "feishu-uat")).resolve()
 CONTRACT_ROOT = Path(os.environ.get("BANDI_CONTRACT_ROOT", ROOT / "vendor" / "m1-contract")).resolve()
 
 M1_URL = os.environ.get("BANDI_M1_URL", "http://127.0.0.1:18080")
@@ -22,6 +23,8 @@ FEISHU_VERIFICATION_TOKEN = os.environ.get("FEISHU_VERIFICATION_TOKEN", "")
 FEISHU_RECEIVE_ID_TYPE = os.environ.get("FEISHU_RECEIVE_ID_TYPE", "")
 FEISHU_LOG_LEVEL = os.environ.get("FEISHU_LOG_LEVEL", "INFO")
 FEISHU_OPERATOR_ALLOWLIST = os.environ.get("FEISHU_OPERATOR_ALLOWLIST", "")
+FEISHU_HEARTBEAT = Path(os.environ.get(
+    "BANDI_FEISHU_HEARTBEAT", FEISHU_UAT_DIR / "service.heartbeat")).resolve()
 
 
 def feishu_operator_allowlist() -> set[str]:
@@ -33,6 +36,7 @@ QUEUE_ROOT = VAR / "v2" / "queue"
 DEDUP_LEDGER = VAR / "v2" / "ledger" / "feishu-events.jsonl"
 OUTBOX_DB = VAR / "v2" / "outbox.db"
 SCHEDULER_DB = VAR / "v2" / "scheduler.db"
+FEISHU_AGENT_DB = VAR / "v2" / "feishu-agent-tasks.db"
 DELIVERY_DIR = VAR / "delivery"
 AUDIT_DIR = VAR / "m1" / "audit"
 

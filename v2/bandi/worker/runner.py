@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from .loop import AgentConfig, AgentLoop, AgentRunResult
@@ -22,6 +23,9 @@ class M1ToolGate:
         approval = (self.approval_id
                     if self.approval_id and (self.approval_tool is None or tool == self.approval_tool)
                     else None)
+        if approval is not None:
+            self.approval_id = None
+            self.approval_tool = None
         return self.client.tool_call(self.run_id, tool, args,
                                      approval_id=approval)
 
@@ -31,7 +35,8 @@ class M1ToolGate:
 
 def run_agent_task(*, provider: Provider, executor: ToolExecutor, client,
                    run_id: str, task_text: str, boundary: dict[str, Any] | None = None,
-                   config: AgentConfig | None = None) -> AgentRunResult:
+                   config: AgentConfig | None = None,
+                   cancel_event: threading.Event | None = None) -> AgentRunResult:
     gate = M1ToolGate(client, run_id)
     loop = AgentLoop(
         provider,
@@ -39,5 +44,6 @@ def run_agent_task(*, provider: Provider, executor: ToolExecutor, client,
         config=config,
         tool_gate=gate,
         tool_ack=gate.ack,
+        cancel_event=cancel_event,
     )
     return loop.run(task_text, boundary=boundary)

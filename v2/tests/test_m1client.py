@@ -66,7 +66,7 @@ def test_create_run_payload(server):
     handler.routes[("POST", "/runs")] = (200, {"run_id": "run-1", "status": "created"})
     client = HttpM1Client(base)
     result = client.create_run("key", "dsp-1", "coder-01", 2, 500000,
-                               contract_version="v0.5.0", source="feishu", priority=5)
+                               contract_version="v0.5.1", source="feishu", priority=5)
     assert result["run_id"] == "run-1"
     payload = handler.captured[-1][2]
     assert payload["budget_micro_usd"] == 500000

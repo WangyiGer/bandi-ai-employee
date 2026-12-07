@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -42,24 +43,38 @@ def confirm_card(dispatch: Dispatch, position: int) -> dict[str, Any]:
     }
 
 
-def agent_accepted_card(task: str) -> dict[str, Any]:
+def agent_accepted_card(task: str, *, task_id: str | None = None,
+                        write: bool = False, dangerous: bool = False) -> dict[str, Any]:
+    permission = "只读"
+    if write and dangerous:
+        permission = "写+危险"
+    elif write:
+        permission = "写"
+    elif dangerous:
+        permission = "危险"
+    lines = [f"**任务**：{task[:500]}", f"**权限**：{permission}"]
+    if task_id:
+        lines.append(f"**task**：{task_id}")
     return {
         "config": {"wide_screen_mode": True},
         "header": _header("🤖 已接活", "blue"),
         "elements": [
-            _div(f"**任务**：{task[:500]}"),
+            _div("\n".join(lines)),
             _div("正在由 Agent 读取上下文并执行，完成后回结果。"),
         ],
     }
 
 
-def agent_result_card(task: str, result: dict[str, Any]) -> dict[str, Any]:
+def agent_result_card(task: str, result: dict[str, Any], *,
+                      task_id: str | None = None) -> dict[str, Any]:
     status = str(result.get("status") or "unknown")
     ok = status == "succeeded"
     content = str(result.get("content") or result.get("error") or "（无文本结果）").strip()
     if len(content) > 3000:
         content = content[:3000] + "\n…（已截断）"
     lines = [f"**任务**：{task[:500]}", f"**状态**：{status}"]
+    if task_id:
+        lines.append(f"**task**：{task_id}")
     run_id = result.get("run_id")
     if run_id:
         lines.append(f"**run**：{run_id}")
@@ -72,6 +87,79 @@ def agent_result_card(task: str, result: dict[str, Any]) -> dict[str, Any]:
             _div(content),
         ],
     }
+
+
+def agent_approval_card(task: str, *, task_id: str, run_id: str,
+                        pending: dict[str, Any]) -> dict[str, Any]:
+    tool = str(pending.get("tool") or "unknown")
+    approval_id = str(pending.get("approval_id") or "")
+    args = json.dumps(pending.get("args") or {}, ensure_ascii=False, sort_keys=True)
+    if len(args) > 1500:
+        args = args[:1500] + "\n…（已截断）"
+    elements = [
+        _div(f"**任务**：{task[:500]}"),
+        _div(f"**task**：{task_id}\n**run**：{run_id}"),
+        _div(f"**要做的事**：`{tool}`\n**参数**：```{args}```"),
+        _div("仅批准本次工具和参数；后续危险动作需要重新审批。"),
+    ]
+    if approval_id:
+        elements.append({
+            "tag": "action",
+            "actions": [
+                _button("继续", "primary", {
+                    "kind": "agent_approval", "task_id": task_id, "run_id": run_id,
+                    "approval_id": approval_id, "decision": "approved",
+                }),
+                _button("取消", "danger", {
+                    "kind": "agent_approval", "task_id": task_id, "run_id": run_id,
+                    "approval_id": approval_id, "decision": "denied",
+                }),
+            ],
+        })
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": _header("Agent 危险动作待审批", "orange"),
+        "elements": elements,
+    }
+
+
+def approval_resolved_card(title: str, lines: list[str],
+                           *, template: str = "grey") -> dict[str, Any]:
+    """审批卡处理后的只读结果卡；不再保留任何可点击按钮。"""
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": _header(title, template),
+        "elements": [_div("\n".join(line for line in lines if line))],
+    }
+
+
+def agent_approval_resolved_card(task: str, *, task_id: str, run_id: str,
+                                 decision: str, status: str,
+                                 error: str = "") -> dict[str, Any]:
+    approved = decision == "approved"
+    if approved and status in ("queued", "running"):
+        title, template = "✅ 已通过，执行中", "green"
+        detail = "审批已通过，Agent 将继续执行；新的危险动作仍需单独审批。"
+    elif approved and status == "succeeded":
+        title, template = "✅ 已通过，任务已完成", "green"
+        detail = "审批已通过，任务已完成。"
+    elif approved and status == "cancelled":
+        title, template = "⚠️ 审批未生效，任务已取消", "orange"
+        detail = "审批提交后 M1 已取消任务，危险工具未执行。"
+    elif approved:
+        title, template = f"⚠️ 审批已通过，任务状态：{status}", "orange"
+        detail = "审批已通过，任务进入终态；请查看结果卡或运行详情。"
+    else:
+        title, template = "⛔ 已拒绝", "red"
+        detail = "审批已拒绝，危险工具未执行。"
+    lines = [
+        f"**任务**：{task[:500]}",
+        f"**task**：{task_id}　**run**：{run_id}",
+        detail,
+    ]
+    if error:
+        lines.append(f"**错误**：{error[:500]}")
+    return approval_resolved_card(title, lines, template=template)
 
 
 def approval_card(run_id: str, approval_id: str, tool: str, task_title: str) -> dict[str, Any]:

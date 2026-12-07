@@ -54,7 +54,7 @@ def test_snapshot_maps_only_contract_fields():
     assert request["dispatch_id"] == dispatch.dispatch_id
     assert request["assignee"] == "coder-01"
     assert request["capability_tier"] == 2
-    assert request["contract_version"] == "v0.5.0"
+    assert request["contract_version"] == "v0.5.1"
     assert "task" not in request
     assert "requester" not in request
 

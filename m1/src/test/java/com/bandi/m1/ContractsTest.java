@@ -21,7 +21,7 @@ class ContractsTest {
 
     @Test
     void versionIsFrozen() {
-        assertEquals("v0.5.0", contracts.version());
+        assertEquals("v0.5.1", contracts.version());
         assertEquals("created", contracts.initialState());
     }
 
@@ -34,9 +34,14 @@ class ContractsTest {
     }
 
     @Test
-    void hasElevenLegalTransitionsAndOneForbidden() {
-        assertEquals(11, contracts.transitions().size());
+    void hasTwelveLegalTransitionsAndOneForbidden() {
+        assertEquals(12, contracts.transitions().size());
         assertEquals(1, contracts.forbidden().size());
+    }
+
+    @Test
+    void allowsRunningToCancelledForOperatorStop() {
+        assertTrue(contracts.isLegal("running", "cancelled"));
     }
 
     @Test

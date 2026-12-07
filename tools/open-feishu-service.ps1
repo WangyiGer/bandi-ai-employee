@@ -1,0 +1,202 @@
+param(
+    [switch]$CheckOnly,
+    [switch]$Stop
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$v2 = Join-Path $root 'v2'
+$logDir = Join-Path $root 'var\feishu-uat'
+$pidFile = Join-Path $logDir 'service.pid'
+$outLog = Join-Path $logDir 'service-agent.log'
+$errLog = Join-Path $logDir 'service-agent.err.log'
+$m1Health = 'http://127.0.0.1:18080/health'
+New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+
+function Get-ServiceProcess {
+    if (-not (Test-Path -LiteralPath $pidFile)) { return $null }
+    $raw = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+    $servicePid = 0
+    if (-not [int]::TryParse([string]$raw, [ref]$servicePid)) { return $null }
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$servicePid" -ErrorAction SilentlyContinue
+    if (-not $proc) { return $null }
+    if ($proc.CommandLine -notmatch 'bandi\.feishu\.service') { return $null }
+    return $proc
+}
+
+function Test-Health([string]$url, [int]$seconds = 2) {
+    try {
+        $response = Invoke-RestMethod -Uri $url -TimeoutSec $seconds
+        return ($response.status -eq 'ok')
+    } catch {
+        return $false
+    }
+}
+
+function Wait-Health([string]$url, [int]$seconds = 30) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Health $url 2) { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return $false
+}
+
+function Test-LarkPython([string]$exe) {
+    if ([string]::IsNullOrWhiteSpace($exe) -or -not (Test-Path -LiteralPath $exe)) { return $false }
+    try {
+        & $exe -c 'import lark_oapi' 2>$null | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    }
+}
+
+function Find-LarkPython {
+    $candidates = @(
+        (Join-Path $root 'v2\.venv\Scripts\python.exe')
+    )
+    $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates += $cmd.Source }
+    $candidates += 'D:\develop\Python\python.exe'
+    foreach ($candidate in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
+        if (Test-LarkPython $candidate) { return $candidate }
+    }
+    return $null
+}
+
+function Show-Missing([string[]]$names) {
+    $missing = @($names | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_, 'Process')) })
+    if ($missing.Count -gt 0) {
+        Write-Host ("缺少环境变量：" + ($missing -join '、'))
+        Write-Host '请先在当前 PowerShell 会话中设置；脚本不会保存或打印密钥。'
+        return $true
+    }
+    return $false
+}
+
+$defaults = @{
+    FEISHU_AGENT_PROVIDER = 'openai'
+    FEISHU_AGENT_MODEL = 'sensenova-6.8-flash-lite'
+    FEISHU_AGENT_BASE_URL = 'https://token.sensenova.cn/v1'
+    FEISHU_AGENT_API_KEY_ENV = 'SENSENOVA_API_KEY'
+}
+foreach ($name in $defaults.Keys) {
+    if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name, 'Process'))) {
+        Set-Item -Path "Env:$name" -Value $defaults[$name]
+    }
+}
+
+if ($Stop) {
+    $proc = Get-ServiceProcess
+    if ($proc) {
+        Stop-Process -Id $proc.ProcessId -Force
+        Write-Host "已停止飞书服务 PID $($proc.ProcessId)"
+    } else {
+        Write-Host '飞书服务未运行'
+    }
+    Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+    exit 0
+}
+
+$missing = @()
+foreach ($name in @('FEISHU_APP_ID', 'FEISHU_APP_SECRET', 'FEISHU_OPERATOR_ALLOWLIST')) {
+    if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name, 'Process'))) {
+        $missing += $name
+    }
+}
+$apiKeyEnv = [Environment]::GetEnvironmentVariable('FEISHU_AGENT_API_KEY_ENV', 'Process')
+if ($apiKeyEnv -and [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($apiKeyEnv, 'Process'))) {
+    $missing += $apiKeyEnv
+}
+if ($missing.Count -gt 0) {
+    Show-Missing $missing | Out-Null
+    exit 1
+}
+
+$existing = Get-ServiceProcess
+if ($existing) {
+    Write-Host "飞书服务已在运行 PID $($existing.ProcessId)"
+    exit 0
+}
+
+if ($CheckOnly) {
+    $python = Find-LarkPython
+    if (-not $python) {
+        Write-Host '未找到安装 lark-oapi 的 Python；请先创建 v2\.venv 并安装 v2\requirements.txt。'
+        exit 1
+    }
+    Write-Host "飞书服务配置检查通过（未启动；Python: $python）"
+    exit 0
+}
+
+if (-not (Test-Health $m1Health)) {
+    $jar = Join-Path $root 'var\releases\v1.0.0-rc.2\m1.jar'
+    if (-not (Test-Path -LiteralPath $jar)) {
+        $jar = Join-Path $root 'var\releases\v1.0.0-rc.1\m1.jar'
+    }
+    if (-not (Test-Path -LiteralPath $jar)) {
+        throw 'M1 jar not found under var\releases'
+    }
+    $java = (Get-Command java.exe -ErrorAction Stop).Source
+    $m1Args = @(
+        '-jar', $jar,
+        '--port', '18080',
+        '--data', (Join-Path $root 'var\m1'),
+        '--contracts', (Join-Path $root 'vendor\m1-contract')
+    )
+    Start-Process -FilePath $java -ArgumentList $m1Args -WorkingDirectory $root `
+        -WindowStyle Hidden `
+        -RedirectStandardOutput (Join-Path $logDir 'm1.out.log') `
+        -RedirectStandardError (Join-Path $logDir 'm1.err.log') | Out-Null
+    if (-not (Wait-Health $m1Health 30)) {
+        throw "M1 failed to start; see $logDir\m1.err.log"
+    }
+}
+
+$python = Find-LarkPython
+if (-not $python) {
+    Write-Host '未找到安装 lark-oapi 的 Python；请先创建 v2\.venv 并安装 v2\requirements.txt。'
+    exit 1
+}
+
+if (Test-Path -LiteralPath $outLog) { Copy-Item -LiteralPath $outLog -Destination "$outLog.prev" -Force }
+if (Test-Path -LiteralPath $errLog) { Copy-Item -LiteralPath $errLog -Destination "$errLog.prev" -Force }
+Set-Content -LiteralPath $outLog -Value ''
+Set-Content -LiteralPath $errLog -Value ''
+
+$env:BANDI_ROOT = $root
+$env:BANDI_VAR = $logDir
+$env:BANDI_M1_URL = 'http://127.0.0.1:18080'
+$env:BANDI_M1_MODE = 'http'
+
+$proc = Start-Process -FilePath $python -ArgumentList @('-m', 'bandi.feishu.service') `
+    -WorkingDirectory $v2 `
+    -WindowStyle Hidden `
+    -RedirectStandardOutput $outLog `
+    -RedirectStandardError $errLog `
+    -PassThru
+Set-Content -LiteralPath $pidFile -Value $proc.Id
+
+$deadline = (Get-Date).AddSeconds(25)
+$online = $false
+while ((Get-Date) -lt $deadline) {
+    if ($proc.HasExited) { break }
+    if (Test-Path -LiteralPath $errLog) {
+        $tail = Get-Content -LiteralPath $errLog -Tail 30 -ErrorAction SilentlyContinue
+        if ($tail -match 'feishu long connection starting|connected to wss://') {
+            $online = $true
+            break
+        }
+    }
+    Start-Sleep -Milliseconds 500
+}
+
+if (-not $online) {
+    Write-Host "飞书服务未确认上线，PID $($proc.Id)；请查看 $errLog"
+    if (Test-Path -LiteralPath $errLog) { Get-Content -LiteralPath $errLog -Tail 30 }
+    exit 1
+}
+
+Write-Host "飞书服务已启动 PID $($proc.Id)"
+Write-Host "日志：$outLog"

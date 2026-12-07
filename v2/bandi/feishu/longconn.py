@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -69,6 +70,11 @@ class LarkLongConnection:
         operator = _get(body, "operator")
         action = _get(body, "action")
         value = _get(action, "value", {}) or {}
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError:
+                value = {}
         if not isinstance(value, dict):
             value = {}
         event_id = (_get(header, "event_id", "") or _get(event, "uuid", "")
@@ -108,22 +114,29 @@ class LarkLongConnection:
         try:
             result = self.gateway.handle_card_action(payload)
             toast = result.get("toast") or result.get("error") or "已处理"
-            return self._card_response(str(toast), ok=not result.get("error"))
+            card = result.get("card")
+            return self._card_response(
+                str(toast), ok=not result.get("error"),
+                card=card if isinstance(card, dict) and card else None,
+            )
         except Exception as exc:  # noqa: BLE001
             logger.exception("feishu card handling failed: event_id=%s",
                              payload["header"].get("event_id"))
             return self._card_response(f"处理失败：{type(exc).__name__}", ok=False)
 
-    def _card_response(self, toast: str, *, ok: bool = True):
+    def _card_response(self, toast: str, *, ok: bool = True, card: dict | None = None):
+        body: dict[str, Any] = {
+            "toast": {"type": "success" if ok else "error", "content": toast},
+        }
+        if card:
+            body["card"] = {"type": "raw", "data": card}
         try:
             from lark_oapi.event.callback.model.p2_card_action_trigger import (
                 P2CardActionTriggerResponse,
             )
-            return P2CardActionTriggerResponse({
-                "toast": {"type": "success" if ok else "error", "content": toast},
-            })
+            return P2CardActionTriggerResponse(body)
         except Exception:  # pragma: no cover - 仅 fake lark 测试
-            return {"toast": {"type": "success" if ok else "error", "content": toast}}
+            return body
 
     # ---------- 启动 ----------
 

@@ -189,6 +189,41 @@ class RunServiceTest {
     }
 
     @Test
+    void cancelRunningWithoutIssuedAttemptReleasesBudget() {
+        String runId = create("create-cancel-running-0001");
+        start(runId, "start-cancel-running-0001", 200000);
+
+        Map<String, Object> cancel = new LinkedHashMap<>();
+        cancel.put("idempotency_key", "cancel-running-0001");
+        Map<String, Object> result = runs.cancel(runId, cancel);
+        assertEquals("cancelled", result.get("status"));
+        assertEquals(200000L, result.get("released_micro_usd"));
+        assertEquals("cancelled", runs.get(runId).get("status"));
+        Map<?, ?> budget = (Map<?, ?>) runs.get(runId).get("budget");
+        assertEquals(0L, budget.get("reserved"));
+    }
+
+    @Test
+    void cancelRunningWithIssuedAttemptBecomesOutcomeUnknown() {
+        String runId = create("create-cancel-running-0002");
+        start(runId, "start-cancel-running-0002", 200000);
+        Map<String, Object> call = new LinkedHashMap<>();
+        call.put("tool", "fs.read");
+        call.put("args", Map.of("path", "README.md"));
+        tools.request(runId, call);
+
+        Map<String, Object> cancel = new LinkedHashMap<>();
+        cancel.put("idempotency_key", "cancel-running-0002");
+        Map<String, Object> result = runs.cancel(runId, cancel);
+        assertEquals("outcome_unknown", result.get("status"));
+        assertEquals("unacked_attempts", result.get("reason"));
+        assertEquals(0L, result.get("released_micro_usd"));
+        assertEquals("outcome_unknown", runs.get(runId).get("status"));
+        Map<?, ?> budget = (Map<?, ?>) runs.get(runId).get("budget");
+        assertEquals(200000L, budget.get("reserved"));
+    }
+
+    @Test
     void finishIsIdempotent() {
         String runId = create("create-finish-idem-0001");
         start(runId, "start-finish-idem-0001", 200000);

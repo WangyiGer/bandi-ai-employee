@@ -1,6 +1,6 @@
 {
   "contract": "m1-contract",
-  "version": "v0.5.0",
+  "version": "v0.5.1",
   "tiers": {
     "0": "只读：看文件、查状态",
     "1": "工作区写入：改代码、跑测试",

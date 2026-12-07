@@ -1,4 +1,4 @@
-# 班底 · AI 员工经营系统（代码级还原）
+﻿# 班底 · AI 员工经营系统（代码级还原）
 
 这是对《秦莉杭-班底AI员工经营系统-项目表述》的一套**可运行、可对拍、可验收**的还原实现。目标不是做界面 demo，而是把文档里的经营系统落到可执行的控制面、编排层、账本和门禁上。
 
@@ -26,7 +26,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   208 条 pytest
+│  ├─ tests/                   306 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -49,10 +49,10 @@ E:\Ai员工
 ### 3.2 跑测试
 
 ```powershell
-# Java：82 条 JUnit
+# Java：86 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：208 条 pytest
+# Python：306 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -107,6 +107,20 @@ python -m pip install -r .\v2\requirements.txt
 DeepSeek 变量：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`BANDI_MODEL_MAX_TURNS`、`BANDI_MODEL_TIMEOUT_SEC`、`BANDI_MODEL_MAX_COST_MICRO_USD`。
 
 真实值只放环境变量，不写入仓库。当前代码的离线测试覆盖发送体、长连接回调、DeepSeek 响应解析、工具边界与审批；真实租户/真实模型 E2E 仍需按 `docs/05-环境与凭证清单.md` 提供凭证后执行。
+
+### 3.7.1 飞书文本 Agent 与危险审批
+
+普通文本默认走只读 Agent，`派单:` / `执行:` 仍走原确定性调度。需要提升权限时，只对当前一条消息使用显式前缀：
+
+- `权限:写 <任务>`：开放 `fs.write/shell.test/http.get`，写权限按任务授权。
+- `权限:危险 <任务>`：开放危险工具，每次危险调用都由 M1 审批。
+- `权限:写+危险 <任务>`：同时开放写和危险能力；危险权限本身不隐含写权限。
+
+也支持更短的别名：`改:` 等同 `权限:写`，`危险:` 等同 `权限:危险`，`写:` 等同 `权限:写`，`改+危险:` 等同 `权限:写+危险`。本地 Web 对应提供“可写 / 危险（需审批）”开关；危险任务会先进入 `waiting_approval`，必须在右侧运行详情核对 `run_id + approval_id` 后放行，审批不会复用。
+
+写/危险提交人与审批操作人都必须在非空 `FEISHU_OPERATOR_ALLOWLIST` 中。任务、pending 和原 `chat_id` 持久化到 `var/v2/feishu-agent-tasks.db`；审批卡展示真实工具参数，通过、拒绝或过期后结果回到原会话。按钮点击后原审批卡会替换为只读处理结果卡，不再保留可点击按钮；重复点击不重复执行，旧卡不能批准新动作，第二个危险动作会生成新审批。真实飞书按钮回调和卡片渲染仍需测试租户 UAT。
+
+在配置好飞书变量的 PowerShell 中，可直接运行 `.\tools\open-feishu-service.ps1` 后台启动长连接；脚本会检查 M1、选择已安装 `lark-oapi` 的 Python（优先 `v2\.venv`）、写入 `service.pid` 并等待 `feishu long connection starting`/`connected to wss://`。`-CheckOnly` 只检查变量与 Python 依赖，`-Stop` 停止服务。
 
 ### 3.8 本机 Ollama 真实 Agent（无飞书 / 无云端 key）
 
@@ -172,7 +186,11 @@ python -m bandi.local_web --port 18888 --m1-mode http `
 - 危险工具默认关闭；勾选“危险工具（需审批）”后，详情页会出现“通过/拒绝”，通过后从 `AgentLoop` 挂起点继续执行。
 - 危险任务自动使用 M1 tier 2；M1 侧审批记录落 `var/m1/m1.db`，Web/M1 都重启后仍能审批。
 - 任务刚创建就把 `run_id` 写入 SQLite；Web 启动时会核对 M1：`waiting_approval` 保留，终态同步，`running/created` 用 `finish(failed)` 收尾，有未回执 attempt 的落 `outcome_unknown`，不会自动重试。
+- 详情页对 `queued` / `running` / `waiting_approval` 任务提供“取消任务”：排队任务本地直接取消；运行中任务先让 M1 落 `cancelled`（无未回执工具）或 `outcome_unknown`（已有 issued 工具），再通知 worker 的取消令牌停止后续模型/工具调用；等待审批任务先调用 M1 `cancel` 释放预算，再把本地任务落 `cancelled`。晚到的结果不会覆盖取消终态。
+- 终态任务提供“重试任务 / 再跑一次”：用原任务文本、模式和权限新建一条任务，旧记录保留，新记录 `context.retry_of` 指向原任务；危险工具会在新任务里重新进入审批。`outcome_unknown` 不提供一键重试，必须先人工复核可能的副作用。
+- 新增生命周期 API：`POST /api/tasks/{id}/cancel`、`POST /api/tasks/{id}/retry`；后者返回 202 和新任务记录，前者返回 200 和取消后的记录。
 - `/api/health` 会探测 Ollama 与 M1；依赖掉线时返回 `degraded`，页面健康条显示“模型不可达 / M1 不可达”，不再固定显示在线。
+- `/api/health` 同时返回 `feishu_ready` 与 `feishu_age_seconds`：飞书长连接进程每 5 秒刷新 `var/feishu-uat/service.heartbeat`，页面“Feishu”标签显示“已连接 / 心跳超时 / 未启动”。
 
 安全边界：只监听 `127.0.0.1`，没有公网入口、没有登录体系，适合单机开发/验收；多人使用应换成正式 Web 控制台或接回飞书。
 
@@ -207,7 +225,7 @@ python -m bandi.selfdev develop `
 ### 4.1 状态机
 
 - 9 态：`created / running / waiting_approval / paused / degraded / succeeded / failed / cancelled / outcome_unknown`
-- 11 条合法边（文档写“9 条”，但为了让 `degraded` 和 `outcome_unknown -> cancelled` 可达，必须补 2 条；这是显式修订）
+- 12 条合法边（文档写“9 条”，但为了让 `degraded`、`outcome_unknown -> cancelled` 和 `running -> cancelled` 可达，必须补 3 条；这是显式修订）
 - 1 条显式禁止边：`outcome_unknown -> running`（R4，禁止自动重试）
 - 终态：`succeeded / failed / cancelled / outcome_unknown / degraded`
 
@@ -244,8 +262,8 @@ python -m bandi.selfdev develop `
 
 这些不是“漏做”，是为了在当前机器上可复现而做的显式取舍：
 
-1. **Java 17 替代 Java 21**：本机只有 JDK 17，`pom.xml` 用 `release 17`；Maven 构建与 82 条测试全绿。
-2. **11 条合法边替代文档的 9 条**：否则 `degraded` 与 `outcome_unknown -> cancelled` 不可达。
+1. **Java 17 替代 Java 21**：本机只有 JDK 17，`pom.xml` 用 `release 17`；Maven 构建与 86 条测试全绿。
+2. **12 条合法边替代文档的 9 条**：否则 `degraded`、`outcome_unknown -> cancelled` 与运行中取消不可达。
 3. **`GET /runs` 故意 404**：不返回空列表，避免调用方把“没查到”当“没有任务”导致重复执行。
 4. **Tauri -> tkinter 只读控制台**：环境没有 Rust 工具链；保留“只读、无写入口”的语义。
 5. **飞书真实租户未验收**：`LarkTransport.send_card` 与 `LarkLongConnection` 已接 `lark-oapi 1.9.0`，但当前没有 `FEISHU_APP_ID/SECRET`、测试群和审批人；缺依赖/凭据仍抛 `NotWiredError`，本地用 `FakeTransport` 跑闭环。
@@ -257,8 +275,8 @@ python -m bandi.selfdev develop `
 
 | 项 | 结果 |
 |---|---|
-| Java JUnit | 82 tests, 0 failures, 0 errors |
-| Python pytest | 257 passed（当前工作区，含本机 Web/Ollama、真实 M1 HTTP、审批恢复、强杀恢复、自查与自开发测试） |
+| Java JUnit | 86 tests, 0 failures, 0 errors |
+| Python pytest | 306 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
@@ -276,5 +294,3 @@ python -m bandi.selfdev develop `
 - [GitHub 参考项目对照](docs/08-GitHub参考项目对照.md)
 - [自查与自开发](docs/09-自查与自开发.md)
 - [回滚手册](docs/ROLLBACK.md)
-
-

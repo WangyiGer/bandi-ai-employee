@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -72,7 +73,8 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
                 timeout: float = 180.0, run_dir: str | Path | None = None,
                 worktree_base: str | Path | None = None,
                 reviewer=review_repository,
-                on_run=None) -> dict[str, Any]:
+                on_run=None,
+                cancel_event: threading.Event | None = None) -> dict[str, Any]:
     """执行一次自开发。返回结构化结果；所有产物落在 var/selfdev/runs/<task_id>/。"""
     text = str(requirement or "").strip()
     if not text:
@@ -136,13 +138,42 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
                 task_text=prompt_text,
                 boundary={"allow": ["."], "deny": [".git", "var", ".env"]},
                 config=config_,
+                cancel_event=cancel_event,
             )
+
+        def cancelled_summary(current) -> dict[str, Any]:
+            payload = {
+                "status": "cancelled",
+                "mode": "develop",
+                "task_id": task_id,
+                "run_id": run_id,
+                "requirement": text,
+                "worktree": str(worktree),
+                "patch_path": None,
+                "diff_stat": "",
+                "changed_files": [],
+                "review": None,
+                "content": "",
+                "error": "cancelled",
+                "usage": current.to_dict()["usage"],
+                "agent": {"reason_kind": current.reason_kind,
+                          "outcome": current.outcome},
+            }
+            _write_json(run_dir / "agent.json", {
+                "run_id": run_id, "task_id": task_id, "requirement": text,
+                "result": current.to_dict(),
+            })
+            _write_json(run_dir / "result.json", payload)
+            return payload
 
         result = run_agent(prompt)
         if result.reason_kind == "approval_required":
             client.cancel_run(run_id, f"cancel-{run_id}", reason="selfdev_approval_not_supported")
             run_closed = True
             raise SelfDevError("自开发只允许安全工具，不应触发审批；已取消 M1 run")
+        if result.reason_kind == "cancelled" or (cancel_event is not None and cancel_event.is_set()):
+            run_closed = True
+            return cancelled_summary(result)
 
         changes = capture_changes(worktree, output_dir=run_dir)
         if result.outcome == "succeeded" and not changes.changed_files:
@@ -161,6 +192,9 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
                 client.cancel_run(run_id, f"cancel-{run_id}", reason="selfdev_approval_not_supported")
                 run_closed = True
                 raise SelfDevError("自开发只允许安全工具，不应触发审批；已取消 M1 run")
+            if result.reason_kind == "cancelled" or (cancel_event is not None and cancel_event.is_set()):
+                run_closed = True
+                return cancelled_summary(result)
             result.usage.prompt_tokens += first.usage.prompt_tokens
             result.usage.completion_tokens += first.usage.completion_tokens
             result.usage.cost_micro_usd += first.usage.cost_micro_usd
@@ -180,7 +214,11 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
             report.changed_files = []
         write_report(report, run_dir)
         error_text = result.error
-        if result.outcome == "succeeded" and not changes.changed_files:
+        if cancel_event is not None and cancel_event.is_set():
+            final_outcome = "cancelled"
+            error_text = "cancelled"
+            run_closed = True
+        elif result.outcome == "succeeded" and not changes.changed_files:
             final_outcome = "degraded"
             if result.attempts:
                 error_text = "agent produced no file changes"

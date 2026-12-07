@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -18,9 +19,10 @@ import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from . import config
-from .errors import ConflictError, M1InteractionError
+from .errors import ConflictError, M1InteractionError, TaskStateError
 from .local_agent import resume_task, run_task
 from .m1client import make_client
 from .selfdev.agent import run_selfdev
@@ -31,6 +33,19 @@ from .worker.providers.ollama import probe_model
 
 WEB_ROOT = Path(__file__).with_name("web")
 MAX_TASK_CHARS = 4000
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 100
+TASK_STATUSES = {
+    "queued", "running", "waiting_approval", "succeeded", "failed", "cancelled",
+    "outcome_unknown", "degraded", "error",
+}
+TERMINAL_STATUSES = {
+    "succeeded", "failed", "cancelled", "outcome_unknown", "degraded", "error",
+}
+RETRYABLE_STATUSES = {
+    "succeeded", "failed", "cancelled", "degraded", "error",
+}
+logger = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -58,27 +73,31 @@ class TaskStore:
                 finished_at TEXT,
                 run_id TEXT,
                 result_json TEXT,
-                error TEXT
+                error TEXT,
+                context_json TEXT NOT NULL DEFAULT '{}'
             )"""
         )
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(tasks)")}
         if "mode" not in columns:
             self.conn.execute("ALTER TABLE tasks ADD COLUMN mode TEXT NOT NULL DEFAULT 'task'")
+        if "context_json" not in columns:
+            self.conn.execute("ALTER TABLE tasks ADD COLUMN context_json TEXT NOT NULL DEFAULT '{}'")
         self.conn.commit()
 
     def create(self, record: dict) -> None:
         self.conn.execute(
             """INSERT INTO tasks
                (id, task, mode, write, dangerous, status, created_at, started_at, finished_at,
-                run_id, result_json, error)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                run_id, result_json, error, context_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (record["id"], record["task"], record.get("mode", "task"),
              int(record["write"]), int(record["dangerous"]),
              record["status"], record["created_at"], record.get("started_at"),
              record.get("finished_at"), record.get("run_id"),
              json.dumps(record.get("result"), ensure_ascii=False)
              if record.get("result") is not None else None,
-             record.get("error")),
+             record.get("error"),
+             json.dumps(record.get("context") or {}, ensure_ascii=False)),
         )
         self.conn.commit()
 
@@ -106,13 +125,23 @@ class TaskStore:
         record["dangerous"] = bool(record["dangerous"])
         record["result"] = (json.loads(record.pop("result_json"))
                             if record.get("result_json") else None)
+        record["context"] = json.loads(record.pop("context_json") or "{}")
         return record
 
-    def list(self) -> list[dict]:
-        rows = self.conn.execute(
-            """SELECT id, task, mode, write, dangerous, status, created_at, finished_at, run_id
-               FROM tasks ORDER BY created_at DESC, id DESC"""
-        ).fetchall()
+    def list(self, *, statuses: tuple[str, ...] | None = None,
+             limit: int | None = None, offset: int = 0) -> list[dict]:
+        sql = """SELECT id, task, mode, write, dangerous, status, created_at, finished_at, run_id
+                 FROM tasks"""
+        params: list[object] = []
+        if statuses:
+            placeholders = ", ".join("?" for _ in statuses)
+            sql += f" WHERE status IN ({placeholders})"
+            params.extend(statuses)
+        sql += " ORDER BY created_at DESC, id DESC"
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend((limit, offset))
+        rows = self.conn.execute(sql, params).fetchall()
         return [{
             "id": row["id"], "task": row["task"], "mode": row["mode"],
             "write": bool(row["write"]),
@@ -120,6 +149,14 @@ class TaskStore:
             "created_at": row["created_at"], "finished_at": row["finished_at"],
             "run_id": row["run_id"],
         } for row in rows]
+
+    def count(self, *, status: str | None = None) -> int:
+        if status:
+            row = self.conn.execute("SELECT COUNT(*) FROM tasks WHERE status = ?",
+                                    (status,)).fetchone()
+        else:
+            row = self.conn.execute("SELECT COUNT(*) FROM tasks").fetchone()
+        return int(row[0])
 
     def mark_stale(self) -> None:
         """服务重启时只处理明确中断的 queued/running；等待审批的保留。"""
@@ -141,7 +178,8 @@ class LocalTaskService:
                  base_url: str = "http://127.0.0.1:11434/v1",
                  m1_mode: str = config.M1_MODE, max_turns: int = 12,
                  max_workers: int = 2, db_path: str | Path | None = None,
-                 client=None, provider=None, provider_name: str = "ollama"):
+                 client=None, provider=None, provider_name: str = "ollama",
+                 on_update=None):
         self.runner = runner
         self.resumer = resumer
         self.reviewer = reviewer
@@ -152,9 +190,16 @@ class LocalTaskService:
         self.max_turns = max_turns
         self.provider = provider
         self.provider_name = provider_name
+        self.on_update = on_update
         self._slots = threading.Semaphore(max_workers)
         self._lock = threading.RLock()
+        self._idle = threading.Condition(self._lock)
         self._approval_inflight: set[str] = set()
+        self._cancel_inflight: set[str] = set()
+        self._cancel_confirmed: set[str] = set()
+        self._cancel_events: dict[str, threading.Event] = {}
+        self._workers: set[threading.Thread] = set()
+        self._closed = False
         path = db_path if db_path is not None else config.VAR / "local_web" / "tasks.db"
         self.store = TaskStore(path)
         self.client = client or make_client(m1_mode)
@@ -167,9 +212,7 @@ class LocalTaskService:
             self.store.mark_stale()
             return {"mode": "stub", "count": 0, "items": []}
         items: list[dict] = []
-        for summary in self.store.list():
-            if summary["status"] not in ("queued", "running"):
-                continue
+        for summary in self.store.list(statuses=("queued", "running")):
             task_id = summary["id"]
             record = self.store.get(task_id)
             run_id = record.get("run_id")
@@ -235,8 +278,42 @@ class LocalTaskService:
                               error=f"recover_finish_failed: {type(exc).__name__}: {exc}",
                               finished_at=_now())
 
+    def _make_worker(self, target, task_id: str, name: str, *,
+                     allow_closed: bool = False) -> threading.Thread:
+        def run() -> None:
+            try:
+                target(task_id)
+            finally:
+                with self._idle:
+                    self._workers.discard(threading.current_thread())
+                    self._idle.notify_all()
+
+        worker = threading.Thread(target=run, name=name, daemon=True)
+        with self._idle:
+            if self._closed and not allow_closed:
+                raise ValueError("service is closed")
+            self._workers.add(worker)
+        return worker
+
+    def _start_worker(self, worker: threading.Thread) -> None:
+        try:
+            worker.start()
+        except Exception:
+            with self._idle:
+                self._workers.discard(worker)
+                self._idle.notify_all()
+            raise
+
+    def _publish(self, task_id: str) -> None:
+        if self.on_update is None:
+            return
+        try:
+            self.on_update(self.get(task_id))
+        except Exception:  # noqa: BLE001 - 通知失败不能改写已提交的任务状态
+            logger.exception("task update listener failed: task_id=%s", task_id)
+
     def submit(self, task: str, *, mode: str = "task", write: bool = False,
-               dangerous: bool = False) -> dict:
+               dangerous: bool = False, context: dict | None = None) -> dict:
         text = str(task or "").strip()
         if not text:
             raise ValueError("task is required")
@@ -255,18 +332,25 @@ class LocalTaskService:
             "dangerous": bool(dangerous), "status": "queued",
             "created_at": _now(), "started_at": None, "finished_at": None,
             "run_id": None, "result": None, "error": None,
+            "context": context or {},
         }
-        with self._lock:
+        with self._idle:
+            if self._closed:
+                raise ValueError("service is closed")
             self.store.create(record)
-        threading.Thread(target=self._work, args=(task_id,),
-                         name=f"local-task-{task_id}", daemon=True).start()
+            worker = self._make_worker(self._work, task_id, f"local-task-{task_id}")
+        self._publish(task_id)
+        self._start_worker(worker)
         return self.get(task_id)
 
     def _work(self, task_id: str) -> None:
         with self._slots:
             with self._lock:
                 record = self.store.get(task_id)
+                if record["status"] != "queued":
+                    return
                 self.store.update(task_id, status="running", started_at=_now())
+                cancel_event = self._cancel_events.setdefault(task_id, threading.Event())
             try:
                 def persist_run(run_id: str) -> None:
                     with self._lock:
@@ -286,6 +370,7 @@ class LocalTaskService:
                         base_url=self.base_url, m1_mode=self.m1_mode,
                         max_turns=max(16, self.max_turns), client=self.client,
                         on_run=persist_run, provider=self.provider,
+                        cancel_event=cancel_event,
                     )
                 else:
                     result = self.runner(
@@ -293,20 +378,19 @@ class LocalTaskService:
                         m1_mode=self.m1_mode, write=record["write"],
                         dangerous=record["dangerous"], max_turns=self.max_turns,
                         client=self.client, on_run=persist_run,
-                        provider=self.provider,
+                        provider=self.provider, cancel_event=cancel_event,
                     )
                 self._save_result(task_id, result)
             except Exception as exc:  # noqa: BLE001 - 单任务失败不能拖垮服务
-                with self._lock:
-                    self.store.update(task_id, status="error",
-                                      error=f"{type(exc).__name__}: {exc}",
-                                      finished_at=_now())
+                self._mark_error(task_id, exc)
 
     def _resume(self, task_id: str) -> None:
         with self._slots:
             record = self.get(task_id)
             result = record.get("result") or {}
             pending = result.get("pending") or {}
+            with self._lock:
+                cancel_event = self._cancel_events.setdefault(task_id, threading.Event())
             try:
                 output = self.resumer(
                     task=record["task"], run_id=record.get("run_id") or result.get("run_id"),
@@ -314,13 +398,30 @@ class LocalTaskService:
                     m1_mode=self.m1_mode, write=record["write"],
                     dangerous=record["dangerous"], max_turns=self.max_turns,
                     client=self.client, provider=self.provider,
+                    cancel_event=cancel_event,
                 )
                 self._save_result(task_id, output)
             except Exception as exc:  # noqa: BLE001
-                with self._lock:
-                    self.store.update(task_id, status="error",
-                                      error=f"{type(exc).__name__}: {exc}",
-                                      finished_at=_now())
+                self._mark_error(task_id, exc)
+
+    @staticmethod
+    def _cancel_final(record: dict) -> bool:
+        result = record.get("result") or {}
+        return bool(record.get("status") == "cancelled" or
+                    (record.get("status") == "outcome_unknown" and result.get("cancel")))
+
+    def _mark_error(self, task_id: str, exc: Exception) -> None:
+        with self._lock:
+            if task_id in self._cancel_confirmed:
+                return
+            current = self.store.get(task_id)
+            if self._cancel_final(current):
+                return
+            self.store.update(task_id, status="error",
+                              error=f"{type(exc).__name__}: {exc}",
+                              finished_at=_now())
+            self._cancel_events.pop(task_id, None)
+        self._publish(task_id)
 
     def _save_result(self, task_id: str, result: dict) -> None:
         status = str(result.get("status") or "failed")
@@ -328,6 +429,12 @@ class LocalTaskService:
         if status == "succeeded":
             error = None
         with self._lock:
+            if task_id in self._cancel_confirmed:
+                return
+            current = self.store.get(task_id)
+            if self._cancel_final(current):
+                # 用户已在运行中取消，晚到的结果不能把任务改回成功/失败。
+                return
             self.store.update(
                 task_id, status=status,
                 run_id=result.get("run_id"),
@@ -335,11 +442,18 @@ class LocalTaskService:
                 error=error,
                 finished_at=None if status in ("queued", "running", "waiting_approval") else _now(),
             )
+            if status in TERMINAL_STATUSES:
+                self._cancel_events.pop(task_id, None)
+        self._publish(task_id)
 
-    def approve(self, task_id: str, decision: str, *, operator: str = "local-ui") -> dict:
+    def approve(self, task_id: str, decision: str, *, operator: str = "local-ui",
+                expected_run_id: str | None = None,
+                expected_approval_id: str | None = None) -> dict:
         if decision not in ("approved", "rejected"):
             raise ValueError("decision must be approved or rejected")
         with self._lock:
+            if self._closed:
+                raise ValueError("service is closed")
             record = self.store.get(task_id)
             if record["status"] != "waiting_approval":
                 raise ValueError("task is not waiting for approval")
@@ -349,13 +463,20 @@ class LocalTaskService:
             approval_id = pending.get("approval_id")
             if not run_id or not approval_id:
                 raise ValueError("task is missing run_id/approval_id")
+            if ((expected_run_id is not None and str(run_id) != str(expected_run_id))
+                    or (expected_approval_id is not None
+                        and str(approval_id) != str(expected_approval_id))):
+                raise ValueError("approval does not match current pending state")
             if task_id in self._approval_inflight:
                 raise ValueError("approval is already being processed")
+            if task_id in self._cancel_inflight:
+                raise ValueError("task cancellation is being processed")
             # 只保护本地状态读取/去重；M1 网络调用放到锁外，避免慢请求阻塞所有任务。
             self._approval_inflight.add(task_id)
-        key = f"local-approval-{task_id}-{uuid.uuid4().hex[:8]}"
         m1_decision = "approved" if decision == "approved" else "denied"
+        key = f"local-approval-{task_id}-{approval_id}-{m1_decision}"
         resume = False
+        resume_worker = None
         try:
             try:
                 self.client.resolve_approval(run_id, approval_id, m1_decision, operator, key)
@@ -368,6 +489,7 @@ class LocalTaskService:
                     self.store.update(task_id, status="cancelled",
                                       result_json=json.dumps(result, ensure_ascii=False),
                                       error="审批超时，任务已取消", finished_at=_now())
+                self._publish(task_id)
                 return self.get(task_id)
             with self._lock:
                 if decision == "rejected":
@@ -376,20 +498,144 @@ class LocalTaskService:
                     self.store.update(task_id, status="cancelled",
                                       result_json=json.dumps(result, ensure_ascii=False),
                                       error=result["error"], finished_at=_now())
-                    return self.get(task_id)
-                self.store.update(task_id, status="running")
-                resume = True
+                else:
+                    self.store.update(task_id, status="running")
+                    resume = True
+            if decision == "rejected":
+                self._publish(task_id)
             return self.get(task_id)
         finally:
-            with self._lock:
+            with self._idle:
+                if resume:
+                    resume_worker = self._make_worker(
+                        self._resume, task_id, f"local-resume-{task_id}", allow_closed=True)
                 self._approval_inflight.discard(task_id)
-            if resume:
-                threading.Thread(target=self._resume, args=(task_id,),
-                                 name=f"local-resume-{task_id}", daemon=True).start()
+                self._idle.notify_all()
+            if resume_worker is not None:
+                self._start_worker(resume_worker)
+
+    def cancel(self, task_id: str, *, reason: str = "manual_cancel",
+               operator: str = "local-ui") -> dict:
+        """取消本地任务。
+
+        - queued：本地直接取消，worker 拿到信号量后会发现状态已变而不再执行；
+        - waiting_approval / running：先让 M1 cancel，成功后再落本地终态；
+        - running 且 M1 有 issued 未回执 attempt：不伪装成 cancelled，落 outcome_unknown。
+        """
+        reason = str(reason or "manual_cancel").strip()[:200] or "manual_cancel"
+        with self._lock:
+            if self._closed:
+                raise ValueError("service is closed")
+            record = self.store.get(task_id)
+            status = record["status"]
+            if status in TERMINAL_STATUSES:
+                raise TaskStateError("task is already finished")
+            if status not in ("queued", "waiting_approval", "running"):
+                raise TaskStateError(f"task status {status} cannot be cancelled")
+            result = record.get("result") or {}
+            run_id = record.get("run_id") or result.get("run_id")
+            if status in ("waiting_approval", "running") and not run_id:
+                raise ValueError("task is missing run_id")
+            if task_id in self._cancel_inflight:
+                raise TaskStateError("task cancellation is already being processed")
+            if task_id in self._approval_inflight:
+                raise TaskStateError("approval is being processed")
+            self._cancel_inflight.add(task_id)
+
+        try:
+            target_status = "cancelled"
+            if status in ("waiting_approval", "running"):
+                m1_result = self.client.cancel_run(
+                    str(run_id), f"local-cancel-{task_id}-{run_id}", reason)
+                target_status = str(m1_result.get("status") or "cancelled")
+                if target_status not in ("cancelled", "outcome_unknown"):
+                    target_status = "cancelled"
+                with self._lock:
+                    self._cancel_confirmed.add(task_id)
+                    self._cancel_events.setdefault(task_id, threading.Event()).set()
+            with self._lock:
+                current = self.store.get(task_id)
+                current_status = current["status"]
+                if self._cancel_final(current):
+                    return current
+                if current_status in TERMINAL_STATUSES:
+                    return current
+                if current_status not in (status, "waiting_approval"):
+                    raise TaskStateError("task state changed before cancellation")
+                result = current.get("result") or {}
+                result["status"] = target_status
+                result["cancel"] = {"reason": reason, "operator": operator,
+                                    "m1_status": target_status}
+                if target_status == "outcome_unknown":
+                    error = "运行中取消：存在未回执工具，结果未知，需人工复核"
+                elif reason != "manual_cancel":
+                    error = f"已取消：{reason}"
+                elif current_status == "queued":
+                    error = "已取消（未开始执行）"
+                elif current_status == "waiting_approval":
+                    error = "已取消（审批未处理，危险工具未执行）"
+                else:
+                    error = "已取消（运行中）"
+                self.store.update(
+                    task_id, status=target_status,
+                    result_json=json.dumps(result, ensure_ascii=False),
+                    error=error, finished_at=_now(),
+                )
+                self._cancel_events.pop(task_id, None)
+        except ConflictError as exc:
+            if exc.code == "already_terminal":
+                # M1 已经先完成；以 worker 落盘/轮询到的真实状态为准。
+                return self.get(task_id)
+            raise
+        finally:
+            with self._idle:
+                self._cancel_inflight.discard(task_id)
+                self._cancel_confirmed.discard(task_id)
+                self._cancel_events.pop(task_id, None)
+                self._idle.notify_all()
+
+        self._publish(task_id)
+        return self.get(task_id)
+
+    def retry(self, task_id: str) -> dict:
+        """用原任务参数创建一个新任务；不在原记录上复活，保留历史。"""
+        with self._lock:
+            record = self.store.get(task_id)
+            if record["status"] not in RETRYABLE_STATUSES:
+                raise TaskStateError(
+                    "only finished tasks can be retried; outcome_unknown requires manual review")
+            context = dict(record.get("context") or {})
+            task = record["task"]
+            mode = record["mode"]
+            write = record["write"]
+            dangerous = record["dangerous"]
+        context["retry_of"] = task_id
+        return self.submit(
+            task, mode=mode, write=write, dangerous=dangerous, context=context)
 
     def list(self) -> list[dict]:
         with self._lock:
             return self.store.list()
+
+    def query_tasks(self, *, page: int = 1, page_size: int = DEFAULT_PAGE_SIZE,
+                    status: str | None = None) -> dict:
+        if page < 1:
+            raise ValueError("page must be >= 1")
+        if page_size < 1 or page_size > MAX_PAGE_SIZE:
+            raise ValueError(f"page_size must be between 1 and {MAX_PAGE_SIZE}")
+        status = str(status or "").strip() or None
+        if status is not None and status not in TASK_STATUSES:
+            raise ValueError(f"unknown task status: {status}")
+        with self._lock:
+            total = self.store.count(status=status)
+            tasks = self.store.list(
+                statuses=(status,) if status else None,
+                limit=page_size, offset=(page - 1) * page_size,
+            )
+        return {
+            "tasks": tasks, "total": total, "page": page, "page_size": page_size,
+            "pages": (total + page_size - 1) // page_size,
+        }
 
     def get(self, task_id: str) -> dict:
         with self._lock:
@@ -423,6 +669,14 @@ class LocalTaskService:
         self._dependency_cache = (now, result)
         return result
 
+    def _feishu_status(self) -> dict:
+        """读飞书服务心跳；超过 30 秒未刷新即视为离线。"""
+        try:
+            age = max(0.0, time.time() - config.FEISHU_HEARTBEAT.stat().st_mtime)
+        except OSError:
+            return {"feishu_ready": False, "feishu_age_seconds": None}
+        return {"feishu_ready": age <= 30.0, "feishu_age_seconds": round(age, 1)}
+
     def health(self) -> dict:
         dependencies = self._dependencies()
         degraded = not dependencies["model_ready"] or dependencies["m1_ready"] is False
@@ -430,10 +684,17 @@ class LocalTaskService:
                 "model": self.model, "provider": self.provider_name,
                 "m1_mode": self.m1_mode,
                 "service": "bandi-local-web", "recovered": self.recovery.get("count", 0),
-                **dependencies}
+                **dependencies, **self._feishu_status()}
 
     def close(self) -> None:
-        self.store.close()
+        with self._idle:
+            if threading.current_thread() in self._workers:
+                raise RuntimeError("cannot close service from a task worker")
+            self._closed = True
+            while self._workers or self._approval_inflight or self._cancel_inflight:
+                self._idle.wait()
+            self._cancel_events.clear()
+            self.store.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -466,7 +727,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self._json(200, self.service.health())
         if path == "/api/tasks":
-            return self._json(200, {"tasks": self.service.list()})
+            query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            try:
+                page = int(query.get("page", ["1"])[0])
+                page_size = int(query.get("page_size", [str(DEFAULT_PAGE_SIZE)])[0])
+                status = query.get("status", [""])[0]
+                return self._json(200, self.service.query_tasks(
+                    page=page, page_size=page_size, status=status))
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
         if path.startswith("/api/tasks/"):
             task_id = path.rsplit("/", 1)[-1]
             try:
@@ -479,9 +748,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > 256 * 1024:
+            if length > 256 * 1024:
                 raise ValueError("invalid body size")
-            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            body = json.loads(raw.decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError("body must be an object")
             if path == "/api/tasks":
@@ -492,13 +762,28 @@ class Handler(BaseHTTPRequestHandler):
                     dangerous=bool(body.get("dangerous", False)),
                 )
                 return self._json(202, record)
+            if path.startswith("/api/tasks/") and path.endswith("/cancel"):
+                task_id = path.split("/")[3]
+                return self._json(200, self.service.cancel(
+                    task_id, reason=str(body.get("reason") or "manual_cancel")))
+            if path.startswith("/api/tasks/") and path.endswith("/retry"):
+                task_id = path.split("/")[3]
+                return self._json(202, self.service.retry(task_id))
             if path.startswith("/api/tasks/") and path.endswith("/approve"):
                 task_id = path.split("/")[3]
                 return self._json(200, self.service.approve(
-                    task_id, str(body.get("decision") or "")))
+                    task_id, str(body.get("decision") or ""),
+                    expected_run_id=(str(body["run_id"]) if body.get("run_id") else None),
+                    expected_approval_id=(str(body["approval_id"])
+                                          if body.get("approval_id") else None),
+                ))
             return self._json(404, {"error": "not_found"})
         except KeyError:
             return self._json(404, {"error": "task_not_found"})
+        except TaskStateError as exc:
+            return self._json(409, {"error": str(exc)})
+        except ConflictError as exc:
+            return self._json(409, {"error": str(exc), "code": exc.code})
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             return self._json(400, {"error": str(exc)})
         except M1InteractionError as exc:
