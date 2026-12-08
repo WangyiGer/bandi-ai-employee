@@ -1,21 +1,21 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.3` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 当前是 `v1.0.0-rc.4` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.3.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.3/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.3/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.3/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.3/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 306 pytest / 86 Maven / 门禁 8/8 / 运行中取消 UAT |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.4.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.4/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.4/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.4/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.4/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 309 pytest / 89 Maven / 门禁 8/8 / 取消与安全 UAT |
 
-候选包代码 HEAD 为 `82c5c1e`；`tools/verify-release.ps1` 对 RC.3 预检返回 `ok=true`、`contract_validate=ok`、`m1_status=ok`。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.4 做解包、源码校验和 jar 健康检查。
 
-RC.3 内容：契约 `v0.5.1`、M1 `running -> cancelled`、未回执工具 `outcome_unknown`、V2 worker/自开发/本地 Web 取消令牌、前端运行中取消入口。Java 86、Python 306、八步门禁 8/8；真实模型 clean cancel、issued 未回执和自开发取消均已 UAT。
+RC.4 内容：在 RC.3 的运行中取消基础上，新增 M1 可选 Bearer 鉴权、V2 客户端自动附加 token、本地 Web 跨站写请求 Origin 防护，以及 rc.4 jar 优先的自启动/启动脚本回退。Java 89、Python 309、八步门禁 8/8；真实 M1 token 冒烟和跨站 403 回归已通过。
 
 ## 2. 启动前必须提供
 
@@ -47,6 +47,8 @@ java -jar .\m1.jar --port 18080 --data .\var\m1 --contracts .\vendor\m1-contract
 ```powershell
 $env:BANDI_M1_URL = "http://127.0.0.1:18080"
 $env:BANDI_M1_MODE = "http"
+# 可选：M1 与 Web 必须使用同一个值；未设置则不启用鉴权
+$env:BANDI_M1_TOKEN = "<set-in-environment>"
 $env:SENSENOVA_API_KEY = "<set-in-environment>"
 $env:FEISHU_APP_ID = "<test-app-id>"
 $env:FEISHU_APP_SECRET = "<test-app-secret>"
@@ -90,7 +92,7 @@ Invoke-RestMethod -Method Post -ContentType application/json -Body '{}' `
 不改业务数据、只做临时目录验证：
 
 ```powershell
-.\tools\verify-release.ps1 -PackageZip .\var\releases\bandi-v1.0.0-rc.3.zip -Port 18089
+.\tools\verify-release.ps1 -PackageZip .\var\releases\bandi-v1.0.0-rc.4.zip -Port 18089
 ```
 
 成功输出 `ok=true`、`contract_validate=ok`、`m1_status=ok`；脚本会检查端口、解包、执行 `bandi.ops validate`、启动 jar 做健康检查并在 finally 中清理临时目录和进程。
@@ -99,7 +101,7 @@ Invoke-RestMethod -Method Post -ContentType application/json -Body '{}' `
 
 普通文本走只读 Agent，`派单:` / `执行:` 保留原确定性调度路径。当前工作区新增单任务权限前缀：`权限:写 <任务>`、`权限:危险 <任务>`、`权限:写+危险 <任务>`；危险权限不隐含写权限，提升权限不跨消息继承。快捷别名 `改:` / `写:` / `危险:` / `改+危险:` 与对应权限前缀等价。写/危险提交人与审批操作人都必须在非空 `FEISHU_OPERATOR_ALLOWLIST` 中。
 
-Agent 任务和 pending 持久化到 `var/v2/feishu-agent-tasks.db`。危险调用会发送带真实参数的新审批卡；通过、拒绝或过期后结果回到原 chat，第二个危险动作必须重新审批。危险审批能力已包含在 RC.3 源码包中；RC.2 历史包不包含：
+Agent 任务和 pending 持久化到 `var/v2/feishu-agent-tasks.db`。危险调用会发送带真实参数的新审批卡；通过、拒绝或过期后结果回到原 chat，第二个危险动作必须重新审批。危险审批能力已包含在 RC.4 源码包中；RC.2 历史包不包含：
 
 ```powershell
 $env:BANDI_M1_URL = "http://127.0.0.1:18080"

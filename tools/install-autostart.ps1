@@ -31,6 +31,9 @@ $feishuLog = Join-Path $Root 'var\feishu-uat\autostart-feishu.out.log'
 
 $jar = Join-Path $Root 'm1\target\m1.jar'
 if (-not (Test-Path -LiteralPath $jar)) {
+    $jar = Join-Path $Root 'var\releases\v1.0.0-rc.4\m1.jar'
+}
+if (-not (Test-Path -LiteralPath $jar)) {
     $jar = Join-Path $Root 'var\releases\v1.0.0-rc.3\m1.jar'
 }
 if (-not (Test-Path -LiteralPath $jar)) {
