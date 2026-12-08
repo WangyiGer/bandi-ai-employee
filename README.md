@@ -26,7 +26,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   308 条 pytest
+│  ├─ tests/                   309 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -52,7 +52,7 @@ E:\Ai员工
 # Java：89 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：308 条 pytest
+# Python：309 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -194,7 +194,7 @@ python -m bandi.local_web --port 18888 --m1-mode http `
 - `/api/health` 会探测 Ollama 与 M1；依赖掉线时返回 `degraded`，页面健康条显示“模型不可达 / M1 不可达”，不再固定显示在线。
 - `/api/health` 同时返回 `feishu_ready` 与 `feishu_age_seconds`：飞书长连接进程每 5 秒刷新 `var/feishu-uat/service.heartbeat`，页面“Feishu”标签显示“已连接 / 心跳超时 / 未启动”。
 
-安全边界：只监听 `127.0.0.1`，没有公网入口、没有登录体系，适合单机开发/验收；多人使用应换成正式 Web 控制台或接回飞书。
+安全边界：只监听 `127.0.0.1`，没有公网入口、没有登录体系，适合单机开发/验收；本地 Web 会拒绝 `Origin` 不在 loopback 的浏览器写请求（403），但不替代正式登录体系；多人使用应换成正式 Web 控制台或接回飞书。
 
 ### 3.10 自查与自开发（隔离 worktree）
 
@@ -278,7 +278,7 @@ python -m bandi.selfdev develop `
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 89 tests, 0 failures, 0 errors |
-| Python pytest | 308 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试） |
+| Python pytest | 309 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |

@@ -301,6 +301,39 @@ def test_http_health_and_submit(tmp_path):
         service.close()
 
 
+def test_http_rejects_cross_origin_post(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    payload = json.dumps({"task": "csrf attempt", "write": False}).encode("utf-8")
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/tasks", data=payload,
+            headers={"Content-Type": "text/plain", "Origin": "http://evil.example"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=3)
+        assert caught.value.code == 403
+        assert json.loads(caught.value.read())["error"] == "forbidden_origin"
+        assert service.list() == []
+
+        allowed = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/tasks", data=payload,
+            headers={"Content-Type": "application/json",
+                     "Origin": f"http://127.0.0.1:{port}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(allowed, timeout=3) as response:
+            assert response.status == 202
+    finally:
+        server.shutdown()
+        server.server_close()
+        service.close()
+
+
 def test_http_approval_binds_run_and_approval_ids(tmp_path):
     client = FakeClient()
     service = LocalTaskService(runner=fake_waiting, resumer=fake_resume,
