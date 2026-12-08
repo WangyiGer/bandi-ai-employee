@@ -23,16 +23,18 @@ public final class Main {
                 System.getenv().getOrDefault("BANDI_M1_DATA", "var/m1")));
         Path contractRoot = Path.of(options.getOrDefault("contracts",
                 System.getenv().getOrDefault("BANDI_M1_CONTRACTS", defaultContractRoot())));
+        String bearerToken = System.getenv().getOrDefault("BANDI_M1_TOKEN", "").trim();
 
         Contracts contracts = Contracts.load(contractRoot);
         Db db = new Db(data.resolve("m1.db"));
         RunService runs = new RunService(db, contracts);
         ApprovalService approvals = new ApprovalService(db, contracts);
         ToolPolicy toolPolicy = new ToolPolicy(db, contracts, approvals);
-        HttpApi api = new HttpApi(port, runs, toolPolicy, approvals, contracts);
+        HttpApi api = new HttpApi(port, runs, toolPolicy, approvals, contracts, bearerToken);
         api.start();
         System.out.println("M1 listening on http://127.0.0.1:" + api.port()
-                + " data=" + data.toAbsolutePath() + " contract=" + contracts.version());
+                + " data=" + data.toAbsolutePath() + " contract=" + contracts.version()
+                + " auth=" + (bearerToken.isBlank() ? "off" : "on"));
         System.out.flush();
 
         CountDownLatch latch = new CountDownLatch(1);

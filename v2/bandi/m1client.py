@@ -28,13 +28,17 @@ def _parse_body(raw: bytes) -> dict[str, Any]:
 
 
 class HttpM1Client:
-    def __init__(self, base_url: str | None = None, timeout: float | None = None):
+    def __init__(self, base_url: str | None = None, timeout: float | None = None,
+                 token: str | None = None):
         self.base_url = (base_url or config.M1_URL).rstrip("/")
         self.timeout = timeout or config.M1_TIMEOUT
+        self.token = (config.M1_TOKEN if token is None else token).strip()
 
     def _request(self, method: str, path: str, payload: dict | None = None) -> tuple[int, dict]:
         data = None
         headers = {"Accept": "application/json"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
         if payload is not None:
             data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             headers["Content-Type"] = "application/json; charset=utf-8"

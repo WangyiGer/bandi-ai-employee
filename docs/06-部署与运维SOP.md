@@ -26,9 +26,10 @@ DEEPSEEK_API_KEY
 DEEPSEEK_MODEL=deepseek-flash
 BANDI_M1_MODE=http
 BANDI_M1_URL=http://127.0.0.1:18080
+BANDI_M1_TOKEN=<optional-local-token>
 ```
 
-可选：`FEISHU_DOMAIN`、`FEISHU_ENCRYPT_KEY`、`FEISHU_VERIFICATION_TOKEN`、`BANDI_POOL_SIZE`、`BANDI_MODEL_MAX_COST_MICRO_USD`、`BANDI_APPROVAL_TTL_SECONDS`（默认 1800）。
+可选：`BANDI_M1_TOKEN`。未设置时 M1 不校验授权头；设置后除 `GET /health` 外的所有 M1 接口都要求 `Authorization: Bearer <token>`。M1 和 V2 必须使用同一个值；token 只放服务账号环境变量，不写仓库、日志或命令行历史。
 
 审批过期：M1 在每次 HTTP 请求前清理过期的 pending 审批；过期单视为拒绝，run 收尾为 `cancelled` 并释放 reserved 预算。审批卡片的有效期由 `BANDI_APPROVAL_TTL_SECONDS` 控制，生产环境不建议设置过长。
 

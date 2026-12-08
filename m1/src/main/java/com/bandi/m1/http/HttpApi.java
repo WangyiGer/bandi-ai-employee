@@ -16,6 +16,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,15 +31,22 @@ public final class HttpApi {
     private final ToolPolicy toolPolicy;
     private final ApprovalService approvals;
     private final Contracts contracts;
+    private final String bearerToken;
     private HttpServer server;
 
     public HttpApi(int port, RunService runs, ToolPolicy toolPolicy,
                    ApprovalService approvals, Contracts contracts) {
+        this(port, runs, toolPolicy, approvals, contracts, "");
+    }
+
+    public HttpApi(int port, RunService runs, ToolPolicy toolPolicy,
+                   ApprovalService approvals, Contracts contracts, String bearerToken) {
         this.requestedPort = port;
         this.runs = runs;
         this.toolPolicy = toolPolicy;
         this.approvals = approvals;
         this.contracts = contracts;
+        this.bearerToken = bearerToken == null ? "" : bearerToken.trim();
     }
 
     public void start() throws IOException {
@@ -62,6 +70,14 @@ public final class HttpApi {
         try {
             String method = exchange.getRequestMethod();
             String path = exchange.getRequestURI().getPath();
+            if (!authorized(exchange, method, path)) {
+                Map<String, Object> error = new LinkedHashMap<>();
+                error.put("error", "unauthorized");
+                error.put("message", "missing or invalid bearer token");
+                exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
+                send(exchange, 401, error);
+                return;
+            }
             Map<String, Object> body = readBody(exchange);
             approvals.sweepExpired();
             Route route = route(method, path, body);
@@ -161,6 +177,28 @@ public final class HttpApi {
             return new Route(200, approvals.resolve(parts[2], body));
         }
         throw new ApiException(404, "not_found", "unknown endpoint: " + method + " " + path);
+    }
+
+    private boolean authorized(HttpExchange exchange, String method, String path) {
+        if (bearerToken.isBlank()) {
+            return true;
+        }
+        // Health remains public for probes; every other endpoint requires the token.
+        if ("GET".equals(method) && "/health".equals(path)) {
+            return true;
+        }
+        String header = exchange.getRequestHeaders().getFirst("Authorization");
+        if (header == null) {
+            return false;
+        }
+        int space = header.indexOf(' ');
+        if (space <= 0 || !"Bearer".equalsIgnoreCase(header.substring(0, space))) {
+            return false;
+        }
+        String supplied = header.substring(space + 1).trim();
+        return MessageDigest.isEqual(
+                bearerToken.getBytes(StandardCharsets.UTF_8),
+                supplied.getBytes(StandardCharsets.UTF_8));
     }
 
     private Map<String, Object> readBody(HttpExchange exchange) throws IOException {

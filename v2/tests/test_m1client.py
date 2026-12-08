@@ -13,6 +13,7 @@ from bandi.m1client import HttpM1Client
 class Handler(BaseHTTPRequestHandler):
     routes: dict = {}
     captured: list = []
+    last_headers: dict = {}
 
     def log_message(self, *args):  # noqa: D401
         return
@@ -26,6 +27,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):  # noqa: N802
+        Handler.last_headers = dict(self.headers)
         Handler.captured.append(("GET", self.path, None))
         route = Handler.routes.get(("GET", self.path))
         if route is None:
@@ -34,6 +36,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(*route)
 
     def do_POST(self):  # noqa: N802
+        Handler.last_headers = dict(self.headers)
         length = int(self.headers.get("Content-Length") or 0)
         payload = json.loads(self.rfile.read(length) or b"{}")
         Handler.captured.append(("POST", self.path, payload))
@@ -59,6 +62,20 @@ def test_health(server):
     base, handler = server
     handler.routes[("GET", "/health")] = (200, {"status": "ok"})
     assert HttpM1Client(base).health()["status"] == "ok"
+
+
+def test_bearer_token_is_sent(server):
+    base, handler = server
+    handler.routes[("GET", "/health")] = (200, {"status": "ok"})
+    assert HttpM1Client(base, token="test-token").health()["status"] == "ok"
+    assert handler.last_headers.get("Authorization") == "Bearer test-token"
+
+
+def test_no_authorization_header_without_token(server):
+    base, handler = server
+    handler.routes[("GET", "/health")] = (200, {"status": "ok"})
+    assert HttpM1Client(base).health()["status"] == "ok"
+    assert "Authorization" not in handler.last_headers
 
 
 def test_create_run_payload(server):
