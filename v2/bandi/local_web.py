@@ -995,8 +995,10 @@ def stop_process(pid: int) -> None:
         return
     try:
         if os.name == "nt":
+            # taskkill 在中文 Windows 上输出 GBK；不要让本地化输出解码失败。
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
-                           capture_output=True, text=True, timeout=10)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=10)
         else:
             os.kill(pid, signal.SIGTERM)
     except (OSError, subprocess.SubprocessError):

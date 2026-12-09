@@ -1247,3 +1247,22 @@ def test_session_monitor_pagehide_uses_short_grace():
         assert monitor.expired is True
     finally:
         monitor.stop()
+
+
+def test_stop_process_does_not_decode_localized_taskkill(monkeypatch):
+    calls = {}
+
+    def fake_run(*args, **kwargs):
+        calls["args"] = args
+        calls["kwargs"] = kwargs
+
+    monkeypatch.setattr(local_web.os, "name", "nt")
+    monkeypatch.setattr(local_web.subprocess, "run", fake_run)
+
+    local_web.stop_process(4321)
+
+    assert calls["args"][0] == ["taskkill", "/F", "/T", "/PID", "4321"]
+    assert "text" not in calls["kwargs"]
+    assert "capture_output" not in calls["kwargs"]
+    assert calls["kwargs"]["stdout"] is local_web.subprocess.DEVNULL
+    assert calls["kwargs"]["stderr"] is local_web.subprocess.DEVNULL

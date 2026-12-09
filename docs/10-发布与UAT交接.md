@@ -2,7 +2,7 @@
 
 > 工程署名：WangyiGer
 > 当前是 `v1.0.0-rc.5` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-09 工作区已完成 P0/P1 升级并重新打包（Python 329 / Maven 89）；`var/releases/bandi-v1.0.0-rc.5.zip` 是当前代码的候选包，RC.4 及更早包不再代表当前代码。
+> 2026-12-09 工作区已完成 P0/P1 升级并重新打包（Python 330 / Maven 89）；`var/releases/bandi-v1.0.0-rc.5.zip` 是当前代码的候选包，RC.4 及更早包不再代表当前代码。
 
 ## 1. 当前可交付物
 
@@ -12,11 +12,11 @@
 | M1 jar | `var/releases/v1.0.0-rc.5/m1.jar` | JDK 17；SHA-256 见 `release.json` |
 | 源码包 | `var/releases/v1.0.0-rc.5/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
 | 候选清单 | `var/releases/v1.0.0-rc.5/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 329 pytest / 89 Maven / 门禁 8/8 / 取消与安全 UAT |
+| 验收记录 | `docs/07-验收记录.md` | 330 pytest / 89 Maven / 门禁 8/8 / 取消与安全 UAT |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.5 做解包、源码校验和 jar 健康检查。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.5 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3:4b` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
 
-RC.5 内容：在 RC.4 安全加固基础上，强制 M1 Bearer token、调度器真实 AgentWorker、审批恢复、事件去重单实例锁、预算一致性、`fs.read` 分页、`http.get` 域名白名单与禁重定向、本地 Web 页面关闭自动退出（5 秒 pagehide + 90 秒心跳兜底，退出最多等 3 秒后强制结束）。Java 89、Python 329、八步门禁 8/8；runtime 4/4、policy 5/5。
+RC.5 内容：在 RC.4 安全加固基础上，强制 M1 Bearer token、调度器真实 AgentWorker、审批恢复、事件去重单实例锁、预算一致性、`fs.read` 分页、`http.get` 域名白名单与禁重定向、本地 Web 页面关闭自动退出（5 秒 pagehide + 90 秒心跳兜底，退出最多等 3 秒后强制结束），并修复中文 Windows 下 `taskkill` 本地化输出导致的解码异常。Java 89、Python 330、八步门禁 8/8；runtime 4/4、policy 5/5。
 
 RC.4 内容：在 RC.3 的运行中取消基础上，新增 M1 可选 Bearer 鉴权、V2 客户端自动附加 token、本地 Web 跨站写请求 Origin 防护，以及 rc.4 jar 优先的自启动/启动脚本回退。Java 89、Python 309、八步门禁 8/8；真实 M1 token 冒烟和跨站 403 回归已通过。
 
