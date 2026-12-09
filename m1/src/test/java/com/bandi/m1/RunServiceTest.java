@@ -217,10 +217,10 @@ class RunServiceTest {
         Map<String, Object> result = runs.cancel(runId, cancel);
         assertEquals("outcome_unknown", result.get("status"));
         assertEquals("unacked_attempts", result.get("reason"));
-        assertEquals(0L, result.get("released_micro_usd"));
+        assertEquals(200000L, result.get("released_micro_usd"));
         assertEquals("outcome_unknown", runs.get(runId).get("status"));
         Map<?, ?> budget = (Map<?, ?>) runs.get(runId).get("budget");
-        assertEquals(200000L, budget.get("reserved"));
+        assertEquals(0L, budget.get("reserved"));
     }
 
     @Test

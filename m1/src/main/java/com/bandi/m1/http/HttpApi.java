@@ -11,6 +11,7 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -20,6 +21,7 @@ import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** M1 HTTP 入口：JDK HttpServer + Jackson，不引 Spring；默认只绑 127.0.0.1。 */
@@ -33,6 +35,7 @@ public final class HttpApi {
     private final Contracts contracts;
     private final String bearerToken;
     private HttpServer server;
+    private final ExecutorService executor = Executors.newFixedThreadPool(8);
 
     public HttpApi(int port, RunService runs, ToolPolicy toolPolicy,
                    ApprovalService approvals, Contracts contracts) {
@@ -52,7 +55,7 @@ public final class HttpApi {
     public void start() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", requestedPort), 0);
         server.createContext("/", this::handle);
-        server.setExecutor(Executors.newFixedThreadPool(8));
+        server.setExecutor(executor);
         server.start();
     }
 
@@ -64,6 +67,7 @@ public final class HttpApi {
         if (server != null) {
             server.stop(0);
         }
+        executor.shutdownNow();
     }
 
     private void handle(HttpExchange exchange) throws IOException {
@@ -202,11 +206,31 @@ public final class HttpApi {
     }
 
     private Map<String, Object> readBody(HttpExchange exchange) throws IOException {
-        InputStream input = exchange.getRequestBody();
-        byte[] bytes = input.readAllBytes();
-        if (bytes.length > MAX_BODY) {
-            throw new ApiException(413, "body_too_large", "request body exceeds 1 MiB");
+        String declared = exchange.getRequestHeaders().getFirst("Content-Length");
+        if (declared != null) {
+            try {
+                long length = Long.parseLong(declared.trim());
+                if (length < 0) {
+                    throw new ApiException(400, "invalid_content_length", "negative Content-Length");
+                }
+                if (length > MAX_BODY) {
+                    throw new ApiException(413, "body_too_large", "request body exceeds 1 MiB");
+                }
+            } catch (NumberFormatException exc) {
+                throw new ApiException(400, "invalid_content_length", "invalid Content-Length");
+            }
         }
+        InputStream input = exchange.getRequestBody();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            if (out.size() + read > MAX_BODY) {
+                throw new ApiException(413, "body_too_large", "request body exceeds 1 MiB");
+            }
+            out.write(buffer, 0, read);
+        }
+        byte[] bytes = out.toByteArray();
         if (bytes.length == 0) {
             return new LinkedHashMap<>();
         }

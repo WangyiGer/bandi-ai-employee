@@ -43,6 +43,7 @@ def _executor() -> ToolExecutor:
         config.ROOT,
         deny=[".git", "var", ".env", "tools/apache-maven-3.9.9"],
         command_allow={"python", "python.exe", "python3", "pytest", "mvn", "mvn.cmd", "git"},
+        http_allow=list(config.HTTP_ALLOW),
         timeout=120,
     )
 
@@ -61,7 +62,8 @@ def _close_run(client, run_id: str, *, started: bool) -> None:
         pass
 
 
-def _output(client, run_id: str, result) -> dict:
+def _output(client, run_id: str, result, *,
+            budget_micro_usd: int | None = None) -> dict:
     if result.reason_kind == "approval_required":
         return {
             "run_id": run_id,
@@ -84,7 +86,10 @@ def _output(client, run_id: str, result) -> dict:
             "error": "cancelled",
             "exit_code": 1,
         }
-    finish = client.finish_run(run_id, f"finish-{run_id}", result.outcome, 0, result.attempts)
+    charge = max(0, int(getattr(result.usage, "cost_micro_usd", 0) or 0))
+    if budget_micro_usd is not None:
+        charge = min(charge, max(0, int(budget_micro_usd)))
+    finish = client.finish_run(run_id, f"finish-{run_id}", result.outcome, charge, result.attempts)
     return {
         "run_id": run_id,
         "status": finish.get("status", result.outcome),
@@ -92,6 +97,7 @@ def _output(client, run_id: str, result) -> dict:
         "content": result.final_content,
         "attempts": result.attempts,
         "usage": result.to_dict()["usage"],
+        "charged_micro_usd": charge,
         "error": result.error,
         "exit_code": 0 if result.outcome == "succeeded" else 1,
     }
@@ -135,7 +141,7 @@ def run_task(*, task: str, model: str = "qwen3:4b",
             config=AgentConfig(max_turns=max_turns, allowed_tools=allowed),
             cancel_event=cancel_event,
         )
-        output = _output(client, run_id, result)
+        output = _output(client, run_id, result, budget_micro_usd=budget)
         completed = True
         return output
     except Exception:
@@ -148,7 +154,8 @@ def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b
                 base_url: str = "http://127.0.0.1:11434/v1",
                 m1_mode: str = config.M1_MODE, write: bool = False,
                 max_turns: int = 12, dangerous: bool = False, client=None,
-                provider=None, cancel_event: threading.Event | None = None) -> dict:
+                provider=None, cancel_event: threading.Event | None = None,
+                budget_micro_usd: int | None = None) -> dict:
     """审批通过后从 pending 继续；M1 必须已经 resolve_approval(approved)。"""
     client = client or _client(m1_mode)
     allowed = (DANGEROUS_TOOLS if dangerous else set()) | (WRITE_TOOLS if write else READ_TOOLS)
@@ -165,7 +172,7 @@ def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b
             cancel_event=cancel_event,
         )
         result = loop.resume(pending, approval_id=pending.get("approval_id"))
-        output = _output(client, run_id, result)
+        output = _output(client, run_id, result, budget_micro_usd=budget_micro_usd)
         completed = True
         return output
     except Exception:

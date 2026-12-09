@@ -25,11 +25,16 @@ public final class SideEffectService {
                             int capabilityTier, Integer attemptNo, String approvalId) {
         if (approvalId != null) {
             try (PreparedStatement statement = connection.prepareStatement(
-                    "SELECT attempt_no FROM side_effects WHERE approval_id = ?")) {
+                    "SELECT attempt_no, attempt_status FROM side_effects WHERE approval_id = ?")) {
                 statement.setString(1, approvalId);
                 try (ResultSet rows = statement.executeQuery()) {
                     if (rows.next()) {
-                        return rows.getInt("attempt_no");
+                        throw new ApiException(409, "approval_already_issued",
+                                "approval_id has already been used; ask for a new approval",
+                                Map.of(
+                                        "attempt_no", rows.getInt("attempt_no"),
+                                        "attempt_status", rows.getString("attempt_status"),
+                                        "approval_id", approvalId));
                     }
                 }
             } catch (SQLException exc) {

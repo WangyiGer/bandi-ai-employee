@@ -1,0 +1,1128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>小臭屋 · 简洁工作台</title>
+  <style>
+    :root {
+      --bg: #070a10;
+      --panel: #0b111b;
+      --panel-2: #101927;
+      --line: rgba(148, 163, 184, .16);
+      --line-strong: rgba(232, 184, 95, .3);
+      --text: #e9eef8;
+      --muted: #9aa8bd;
+      --muted-2: #6f7c91;
+      --gold: #e8b85f;
+      --gold-2: #f3d18b;
+      --green: #5ee0ad;
+      --red: #ff7d88;
+      --blue: #79a8ff;
+      --radius: 18px;
+      --max: 980px;
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--bg); }
+    body {
+      min-width: 320px;
+      margin: 0;
+      color: var(--text);
+      background:
+        radial-gradient(780px 420px at 15% -10%, rgba(232, 184, 95, .1), transparent 65%),
+        radial-gradient(620px 360px at 92% 8%, rgba(121, 168, 255, .08), transparent 70%),
+        var(--bg);
+      font: 14px/1.6 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    }
+    button, textarea, input { font: inherit; }
+    button { cursor: pointer; }
+    a { color: var(--gold-2); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .app { min-height: 100vh; }
+    .topbar {
+      width: min(var(--max), calc(100% - 40px));
+      min-height: 66px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); }
+    .brand:hover { text-decoration: none; }
+    .logo {
+      width: 34px; height: 34px;
+      display: grid; place-items: center;
+      border-radius: 10px;
+      color: #141007;
+      background: linear-gradient(145deg, var(--gold-2), #c58b2e);
+      box-shadow: 0 8px 22px rgba(232, 184, 95, .16);
+      font-weight: 800;
+    }
+    .brand-copy strong { display: block; font-size: 14px; letter-spacing: .02em; }
+    .brand-copy small { display: block; color: var(--muted-2); font-size: 10px; letter-spacing: .12em; }
+    .top-actions { display: flex; align-items: center; gap: 10px; }
+    .health {
+      display: inline-flex; align-items: center; gap: 6px;
+      min-height: 30px; padding: 0 9px;
+      border: 1px solid var(--line); border-radius: 99px;
+      color: var(--muted); background: rgba(255, 255, 255, .02);
+      font-size: 10px; white-space: nowrap;
+    }
+    .health-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-2); }
+    .health.online .health-dot { background: var(--green); box-shadow: 0 0 0 4px rgba(94, 224, 173, .08); }
+    .health.warn .health-dot { background: var(--gold); }
+    .health.offline .health-dot { background: var(--red); }
+    .icon-btn {
+      width: 34px; height: 34px;
+      display: grid; place-items: center;
+      border: 1px solid var(--line); border-radius: 10px;
+      color: var(--muted); background: rgba(16, 25, 39, .7);
+    }
+    .icon-btn:hover { color: var(--text); border-color: var(--line-strong); }
+    .icon-btn svg { width: 16px; height: 16px; }
+    .icon-btn.spinning svg { animation: spin .7s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    main { width: min(var(--max), calc(100% - 40px)); margin: 0 auto; padding: 34px 0 54px; }
+    .eyebrow {
+      margin: 0 0 7px;
+      color: var(--gold);
+      font: 10px/1.4 "Cascadia Code", Consolas, monospace;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    .intro { margin: 0 0 20px; }
+    .intro h1 {
+      max-width: 720px;
+      margin: 0;
+      font-size: clamp(30px, 4.4vw, 44px);
+      font-weight: 760;
+      letter-spacing: -.045em;
+      line-height: 1.08;
+    }
+    .intro > p:last-child { max-width: 610px; margin: 12px 0 0; color: var(--muted); font-size: 14px; }
+    .card {
+      margin-bottom: 14px;
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: linear-gradient(180deg, rgba(16, 25, 39, .82), rgba(9, 14, 23, .86));
+      box-shadow: 0 18px 50px rgba(0, 0, 0, .14);
+    }
+    .ask-card {
+      border-color: rgba(232, 184, 95, .24);
+      background:
+        radial-gradient(560px 180px at 100% 0%, rgba(232, 184, 95, .08), transparent 72%),
+        linear-gradient(180deg, rgba(16, 25, 39, .9), rgba(9, 14, 23, .9));
+    }
+    .field-label { display: block; margin-bottom: 8px; color: var(--text); font-size: 13px; font-weight: 650; }
+    textarea {
+      width: 100%;
+      min-height: 96px;
+      resize: vertical;
+      padding: 13px 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      outline: none;
+      color: var(--text);
+      background: rgba(4, 8, 15, .65);
+      font-size: 15px;
+      line-height: 1.65;
+    }
+    textarea::placeholder { color: #5d6b80; }
+    textarea:focus { border-color: rgba(232, 184, 95, .55); box-shadow: 0 0 0 3px rgba(232, 184, 95, .08); }
+    .ask-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    .quick-starts { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+    .quick-starts > span { color: var(--muted-2); font-size: 11px; }
+    .quick-chip {
+      min-height: 28px;
+      padding: 0 9px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      background: transparent;
+      font-size: 11px;
+      cursor: pointer;
+      transition: color .2s, border-color .2s, background .2s;
+    }
+    .quick-chip:hover { color: var(--text); border-color: rgba(232, 184, 95, .45); background: rgba(232, 184, 95, .06); }
+    .modes {
+      display: inline-flex;
+      padding: 3px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(4, 8, 15, .58);
+    }
+    .mode-btn {
+      min-height: 32px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: 7px;
+      color: var(--muted-2);
+      background: transparent;
+      font-size: 12px;
+    }
+    .mode-btn.active { color: #171208; background: var(--gold); font-weight: 700; }
+    .primary-btn {
+      min-height: 42px;
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 0 16px;
+      border: 0; border-radius: 11px;
+      color: #171208;
+      background: linear-gradient(180deg, var(--gold-2), var(--gold));
+      box-shadow: 0 10px 26px rgba(232, 184, 95, .16);
+      font-weight: 750;
+    }
+    .primary-btn:hover { filter: brightness(1.04); }
+    .primary-btn:disabled { cursor: wait; opacity: .65; }
+    .primary-btn svg { width: 15px; height: 15px; }
+    .options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; color: var(--muted-2); font-size: 11px; }
+    .check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+    .check input { accent-color: var(--gold); }
+    .form-error {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border: 1px solid rgba(255, 125, 136, .3);
+      border-radius: 8px;
+      color: #ffc3c8;
+      background: rgba(255, 125, 136, .06);
+      font-size: 11px;
+    }
+    .section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .section-head h2 { margin: 0; font-size: 20px; font-weight: 720; letter-spacing: -.03em; line-height: 1.35; }
+    .section-head > span { color: var(--muted-2); font-size: 10px; white-space: nowrap; }
+    .status-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      min-height: 26px; padding: 0 8px;
+      border: 1px solid var(--line); border-radius: 99px;
+      color: var(--muted); background: rgba(255, 255, 255, .025);
+      font-size: 10px; white-space: nowrap;
+    }
+    .status-badge::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--muted-2); }
+    .status-badge.queued::before { background: var(--blue); }
+    .status-badge.running::before { background: var(--gold); box-shadow: 0 0 0 4px rgba(232, 184, 95, .08); }
+    .status-badge.waiting_approval::before { background: var(--gold-2); }
+    .status-badge.succeeded::before { background: var(--green); }
+    .status-badge.failed::before, .status-badge.error::before, .status-badge.outcome_unknown::before { background: var(--red); }
+    .status-badge.degraded::before { background: var(--gold); }
+    .current-title { margin-top: 11px !important; }
+    .meta-line { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .meta-chip {
+      display: inline-flex; align-items: baseline; gap: 4px;
+      padding: 3px 6px;
+      border: 1px solid var(--line); border-radius: 5px;
+      color: var(--muted-2); background: rgba(255, 255, 255, .02);
+      font-size: 9px;
+    }
+    .meta-chip b, .meta-chip code { color: var(--muted); font-size: 10px; font-weight: 500; }
+    .meta-chip code { font-family: "Cascadia Code", Consolas, monospace; }
+    .status-sentence { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+    .empty {
+      padding: 20px 14px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 11px;
+      color: var(--muted-2);
+      font-size: 12px;
+      line-height: 1.7;
+      text-align: center;
+    }
+    .empty strong { display: block; color: var(--muted); font-size: 13px; font-weight: 600; }
+    .empty span { display: block; margin-top: 3px; }
+    .empty .small-btn { margin-top: 10px; }
+    .current-body { margin-top: 14px; }
+    .explain {
+      margin: 0 0 15px;
+      padding: 9px 11px;
+      border-left: 2px solid rgba(232, 184, 95, .55);
+      color: var(--muted);
+      background: rgba(232, 184, 95, .035);
+      font-size: 11px;
+      line-height: 1.65;
+    }
+    .subhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 17px 0 7px; }
+    .subhead h3 { margin: 0; font-size: 12px; font-weight: 650; }
+    .subhead span { color: var(--muted-2); font-size: 10px; }
+    .how-list { display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; list-style: none; }
+    .how-item {
+      display: grid;
+      grid-template-columns: 23px minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: start;
+      padding: 7px 0;
+      border-bottom: 1px solid rgba(148, 163, 184, .08);
+    }
+    .how-item:last-child { border-bottom: 0; }
+    .tool-no {
+      width: 21px; height: 21px;
+      display: grid; place-items: center;
+      border: 1px solid var(--line); border-radius: 50%;
+      color: var(--gold); background: rgba(232, 184, 95, .06);
+      font: 9px/1 "Cascadia Code", Consolas, monospace;
+    }
+    .how-copy b { display: block; color: var(--text); font-size: 11px; font-weight: 600; }
+    .how-copy span { display: block; color: var(--muted-2); font-size: 10px; line-height: 1.5; }
+    .how-state { color: var(--green); font-size: 9px; white-space: nowrap; }
+    .how-state.bad { color: var(--red); }
+    .how-empty { display: flex; gap: 8px; align-items: center; color: var(--muted-2); font-size: 11px; }
+    .result-text {
+      max-height: 280px;
+      margin: 0;
+      overflow: auto;
+      padding: 10px 11px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      color: var(--muted);
+      background: rgba(4, 8, 15, .48);
+      font: 11px/1.65 "Cascadia Code", Consolas, "Microsoft YaHei UI", monospace;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .approval-box {
+      margin-top: 14px;
+      padding: 12px;
+      border: 1px solid rgba(255, 125, 136, .28);
+      border-radius: 10px;
+      background: rgba(255, 125, 136, .045);
+    }
+    .approval-box b { font-size: 12px; }
+    .approval-box p { margin: 5px 0 8px; color: var(--muted); font-size: 11px; }
+    .approval-box pre { max-height: 130px; overflow: auto; margin: 0 0 9px; color: #ffc3c8; font: 10px/1.5 "Cascadia Code", Consolas, monospace; white-space: pre-wrap; }
+    .action-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 13px; }
+    .small-btn {
+      min-height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      color: var(--muted);
+      background: rgba(255, 255, 255, .02);
+      font-size: 10px;
+    }
+    .small-btn:hover { color: var(--text); border-color: var(--line-strong); }
+    .small-btn.gold { color: #171208; border-color: transparent; background: var(--gold); font-weight: 650; }
+    .small-btn.danger { color: #ffc3c8; border-color: rgba(255, 125, 136, .3); }
+    .code-card .section-head { margin-bottom: 12px; }
+    .file-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .file-chip {
+      max-width: 100%;
+      overflow: hidden;
+      padding: 4px 7px;
+      border: 1px solid rgba(121, 168, 255, .2);
+      border-radius: 5px;
+      color: #b8d0ff;
+      background: rgba(121, 168, 255, .055);
+      font: 10px/1.4 "Cascadia Code", Consolas, monospace;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .diff-stat { margin: 9px 0 0; color: var(--muted-2); font: 10px/1.55 "Cascadia Code", Consolas, monospace; white-space: pre-wrap; }
+    .patch-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 13px 0 6px; color: var(--muted-2); font-size: 10px; }
+    .patch-text {
+      max-height: 430px;
+      margin: 0;
+      overflow: auto;
+      padding: 11px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      color: #c9d6e8;
+      background: #060a11;
+      font: 10px/1.6 "Cascadia Code", Consolas, monospace;
+      white-space: pre;
+      tab-size: 2;
+    }
+    .advice-card { border-color: rgba(94, 224, 173, .16); background: linear-gradient(180deg, rgba(13, 28, 27, .56), rgba(9, 14, 23, .86)); }
+    .advice-list { margin: 11px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+    .advice-list li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 7px; color: var(--muted); font-size: 11px; line-height: 1.65; }
+    .advice-list li::before { content: "→"; color: var(--green); font-size: 12px; line-height: 1.45; }
+    .history { margin-top: 2px; }
+    .history-list { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; }
+    .history-item {
+      display: grid;
+      grid-template-columns: 6px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 9px;
+      width: 100%;
+      padding: 9px 10px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      color: var(--muted);
+      background: transparent;
+      text-align: left;
+    }
+    .history-item:hover { border-color: var(--line); background: rgba(255, 255, 255, .025); }
+    .history-item.active { border-color: rgba(232, 184, 95, .25); background: rgba(232, 184, 95, .045); }
+    .history-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--muted-2); }
+    .history-dot.succeeded { background: var(--green); }
+    .history-dot.running, .history-dot.waiting_approval { background: var(--gold); }
+    .history-dot.failed, .history-dot.error, .history-dot.outcome_unknown { background: var(--red); }
+    .history-text { min-width: 0; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .history-meta { color: var(--muted-2); font: 9px/1.4 "Cascadia Code", Consolas, monospace; white-space: nowrap; }
+    footer {
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      margin-top: 22px; padding-top: 14px;
+      border-top: 1px solid var(--line);
+      color: var(--muted-2); font-size: 10px;
+    }
+    .toast {
+      position: fixed; left: 50%; bottom: 22px;
+      z-index: 20;
+      max-width: min(520px, calc(100% - 32px));
+      padding: 9px 13px;
+      border: 1px solid rgba(94, 224, 173, .25);
+      border-radius: 9px;
+      color: #c8f7e4;
+      background: rgba(10, 28, 24, .96);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, .28);
+      font-size: 11px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 8px);
+      transition: opacity .18s ease, transform .18s ease;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast.error { border-color: rgba(255, 125, 136, .3); color: #ffc3c8; background: rgba(37, 13, 18, .96); }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 2px solid rgba(232, 184, 95, .7); outline-offset: 2px; }
+    @media (max-width: 640px) {
+      .topbar, main { width: calc(100% - 28px); }
+      .topbar { min-height: 58px; }
+      .brand-copy small { display: none; }
+      main { padding-top: 24px; }
+      .intro h1 { font-size: 30px; }
+      .card { padding: 15px; border-radius: 14px; }
+      .ask-footer { align-items: stretch; }
+      .modes { width: 100%; }
+      .mode-btn { flex: 1; padding: 0 6px; }
+      .primary-btn { width: 100%; justify-content: center; }
+      .section-head h2 { font-size: 18px; }
+      .current-title { font-size: 20px !important; }
+      .how-item { grid-template-columns: 23px minmax(0, 1fr); }
+      .how-state { grid-column: 2; }
+      .history-item { grid-template-columns: 6px minmax(0, 1fr); }
+      .history-meta { grid-column: 2; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="小臭屋简洁工作台首页">
+        <span class="logo" aria-hidden="true">小</span>
+        <span class="brand-copy"><strong>小臭屋</strong><small>WHAT · HOW · CODE</small></span>
+      </a>
+      <div class="top-actions">
+        <span id="health" class="health" title="正在检查模型和 M1"><i class="health-dot"></i><span id="healthText">连接中…</span></span>
+        <button id="refresh" class="icon-btn" type="button" aria-label="刷新页面数据" title="刷新页面数据">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 11a8.1 8.1 0 0 0-14.9-4L3 10"/><path d="M3 5v5h5"/><path d="M4 13a8.1 8.1 0 0 0 14.9 4L21 14"/><path d="M21 19v-5h-5"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro" aria-labelledby="pageTitle">
+        <p class="eyebrow">LOCAL AI WORKBENCH</p>
+        <h1 id="pageTitle">告诉 AI 你要做什么</h1>
+        <p>它会把任务做完，并用三件事向你交代：任务是什么、怎么做的、改了什么代码。</p>
+      </section>
+
+      <section class="card ask-card" aria-labelledby="askTitle">
+        <label id="askTitle" class="field-label" for="task">任务是什么</label>
+        <textarea id="task" maxlength="4000" placeholder="例如：检查 README.md，告诉我这个项目现在能不能跑起来" aria-describedby="permissionHint"></textarea>
+        <div class="quick-starts" aria-label="快速任务">
+          <span>快速开始</span>
+          <button class="quick-chip" type="button" data-mode="task" data-template="检查 README.md 和测试结果，告诉我项目现在能不能跑起来。不要修改任何文件。">检查项目现状</button>
+          <button class="quick-chip" type="button" data-mode="review" data-template="审查当前未提交改动，指出风险并给出最小修复建议。不要修改文件。">审查当前改动</button>
+          <button class="quick-chip" type="button" data-mode="task" data-template="读取 README.md，用三句话总结项目用途、当前验收状态和仍阻塞的事项。不要修改任何文件。">总结 README</button>
+        </div>
+        <div class="ask-footer">
+          <div id="modes" class="modes" role="tablist" aria-label="任务模式">
+            <button class="mode-btn active" type="button" role="tab" aria-selected="true" data-mode="task">执行任务</button>
+            <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="review">代码审查</button>
+            <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="develop">自开发</button>
+          </div>
+          <button id="submit" class="primary-btn" type="submit">
+            <span id="submitLabel">交给 AI</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <div class="options">
+          <label class="check"><input id="write" type="checkbox"> 允许改代码和跑测试</label>
+          <span id="permissionHint">默认只读：只看文件，不改代码。</span>
+        </div>
+        <div id="formError" class="form-error" hidden></div>
+      </section>
+
+      <section class="card" id="currentCard" aria-labelledby="currentHeading">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">CURRENT TASK</p>
+            <h2 id="currentHeading">当前任务</h2>
+            <h2 id="currentTitle" class="current-title">还没有任务</h2>
+          </div>
+          <span id="statusBadge" class="status-badge">等待任务</span>
+        </div>
+        <div id="currentMeta" class="meta-line"></div>
+        <p id="statusSentence" class="status-sentence">从上面发一个任务，AI 就会开始。</p>
+        <div id="currentEmpty" class="empty">
+          <strong>先告诉 AI 一件事</strong>
+          <span>例如“检查项目能不能运行”，或切到“自开发”让它改一个小功能。</span>
+        </div>
+        <div id="currentBody" class="current-body" hidden>
+          <p id="modeExplain" class="explain"></p>
+          <div class="subhead"><h3>怎么做的</h3><span id="howCount"></span></div>
+          <ol id="howList" class="how-list"></ol>
+          <div id="resultBlock">
+            <div class="subhead"><h3>AI 的说明</h3><span id="resultHint"></span></div>
+            <pre id="resultText" class="result-text"></pre>
+          </div>
+          <div id="approvalBox" class="approval-box" hidden></div>
+          <div id="actionRow" class="action-row"></div>
+        </div>
+      </section>
+
+      <section class="card code-card" aria-labelledby="codeHeading">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">CODE CHANGES</p>
+            <h2 id="codeHeading">AI 改了什么代码</h2>
+          </div>
+          <span id="codeState">等待任务</span>
+        </div>
+        <div id="codeEmpty" class="empty">
+          <strong>还没有代码改动</strong>
+          <span>选择“自开发”后，这里会显示新增/修改的文件和补丁预览。</span>
+          <button id="showLastPatch" class="small-btn" type="button" hidden>看最近一次自开发改动</button>
+        </div>
+        <div id="codeBody" hidden>
+          <div id="fileChips" class="file-chips"></div>
+          <pre id="diffStat" class="diff-stat"></pre>
+          <div class="patch-head"><span id="patchName">补丁预览</span><button id="copyPatch" class="small-btn" type="button">复制补丁</button></div>
+          <pre id="patchText" class="patch-text"></pre>
+        </div>
+      </section>
+
+      <section class="card advice-card" aria-labelledby="adviceHeading">
+        <p class="eyebrow">MY TAKE</p>
+        <h2 id="adviceHeading" style="margin:0;font-size:18px;letter-spacing:-.025em;">我建议你这样看</h2>
+        <ul id="adviceList" class="advice-list">
+          <li>先发一个任务，我会根据执行过程给出判断。</li>
+        </ul>
+      </section>
+
+      <section class="history" aria-labelledby="historyHeading">
+        <div class="section-head">
+          <div><p class="eyebrow">RECENT TASKS</p><h2 id="historyHeading" style="font-size:17px;">最近任务</h2></div>
+          <span>点一条查看</span>
+        </div>
+        <div id="historyList" class="history-list"><div class="empty">正在读取任务…</div></div>
+      </section>
+
+      <footer>
+        <span id="projectLine">项目状态读取中…</span>
+        <a href="/advanced.html">高级视图</a>
+      </footer>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+    const MODE_LABELS = { task: "执行任务", review: "代码审查", develop: "自开发" };
+    const STATUS_LABELS = {
+      queued: "排队中", running: "正在做", waiting_approval: "等你确认",
+      succeeded: "已完成", failed: "失败", cancelled: "已取消",
+      outcome_unknown: "结果未知", degraded: "完成但有风险", error: "出错"
+    };
+    const ACTIVE_STATUSES = new Set(["queued", "running", "waiting_approval"]);
+    const MODE_EXPLAINS = {
+      task: "按任务授权使用工具；默认只读，勾选后才会写文件或跑测试。",
+      review: "只读审查；默认不跑测试，先给确定性问题清单。",
+      develop: "在隔离 worktree 中写代码，只产出补丁，不自动合入主仓。"
+    };
+    const TOOL_LABELS = {
+      "fs.read": "读取文件", "fs.list": "查看目录", "fs.write": "写入代码",
+      "fs.delete": "删除文件", "shell.test": "运行测试", "shell.exec": "执行命令",
+      "git.status": "检查仓库", "http.get": "请求接口", "mail.send": "发送邮件",
+      "db.drop": "数据库操作"
+    };
+    const state = {
+      selected: null, detail: null, mode: "task",
+      historySeq: 0, detailSeq: 0, patchSeq: 0,
+      patchData: null, patchTaskId: null,
+      historyTimer: null, healthTimer: null, projectTimer: null, pollTimer: null
+    };
+    let toastTimer = null;
+
+    function showToast(message, kind = "ok") {
+      const node = $("toast");
+      node.textContent = message;
+      node.className = `toast show${kind === "error" ? " error" : ""}`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { node.className = "toast"; }, 3600);
+    }
+
+    function formatTime(value) {
+      if (!value) return "—";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return String(value);
+      return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    }
+
+    function modeLabel(mode) { return MODE_LABELS[mode] || "执行任务"; }
+    function statusLabel(status) { return STATUS_LABELS[status] || status || "未知"; }
+    function looksGarbled(text) { return /\?{4,}/.test(String(text || "")); }
+    function taskDisplay(task) {
+      const text = String(task?.task || "").trim();
+      if (!text) return "未命名任务";
+      if (looksGarbled(text)) return `历史任务（原文本编码异常） · ${task?.id || ""}`;
+      return text;
+    }
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, options);
+      let body = {};
+      try { body = await response.json(); } catch (error) { /* non-JSON error */ }
+      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      return body;
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      document.querySelectorAll("#modes .mode-btn").forEach((node) => {
+        const active = node.dataset.mode === mode;
+        node.classList.toggle("active", active);
+        node.setAttribute("aria-selected", String(active));
+      });
+      const write = $("write");
+      write.disabled = mode !== "task";
+      write.checked = mode === "develop";
+      $("submitLabel").textContent = mode === "develop" ? "让 AI 开始开发" : "交给 AI";
+      $("permissionHint").textContent = {
+        task: write.checked ? "可写：允许改文件和跑测试，写操作按任务授权。" : "默认只读：只看文件，不改代码。",
+        review: "代码审查固定只读，不会改任何文件。",
+        develop: "自开发可写：只在隔离 worktree 中改，产出补丁供你审阅。"
+      }[mode];
+    }
+
+    async function loadHealth() {
+      const node = $("health");
+      try {
+        const health = await api("/api/health");
+        const ok = health.status === "ok";
+        node.className = `health ${ok ? "online" : "warn"}`;
+        $("healthText").textContent = ok ? "系统在线" : "系统降级";
+        const model = health.model || health.provider || "未配置";
+        const m1 = health.m1_mode === "http" ? (health.m1_ready ? "M1 已连接" : "M1 不可达") : "M1 测试替身";
+        node.title = `${model} · ${m1} · 飞书：${health.feishu_ready ? "已连接" : "未连接"}`;
+      } catch (error) {
+        node.className = "health offline";
+        $("healthText").textContent = "离线";
+        node.title = "本地 Web 未响应";
+      }
+    }
+
+    async function loadProject() {
+      try {
+        const data = await api("/api/progress", { cache: "no-store" });
+        const version = String(data.version || "—");
+        const versionLabel = version.startsWith("v") ? version : `v${version}`;
+        const python = (data.checks || []).find((item) => item.label === "Python")?.value || "—";
+        const gate = (data.checks || []).find((item) => item.label === "八步门禁")?.value || "—";
+        const dirty = Number(data.dirty_count) || 0;
+        $("projectLine").textContent = `${versionLabel} · HEAD ${data.head || "—"} · ${python} · 门禁 ${gate} · ${dirty ? `${dirty} 个未提交` : "工作区干净"}`;
+      } catch (error) {
+        $("projectLine").textContent = "项目状态暂不可用";
+      }
+    }
+
+    function renderHistory() {
+      const box = $("historyList");
+      const tasks = state.tasks || [];
+      if (!tasks.length) {
+        box.innerHTML = '<div class="empty"><strong>还没有任务</strong><span>从上面发一个任务开始。</span></div>';
+        return;
+      }
+      box.innerHTML = tasks.map((task) => `
+        <button type="button" class="history-item ${state.selected === task.id ? "active" : ""}" data-id="${esc(task.id)}" aria-pressed="${state.selected === task.id}">
+          <span class="history-dot ${esc(task.status)}"></span>
+          <span class="history-text">${esc(taskDisplay(task))}</span>
+          <span class="history-meta">${esc(statusLabel(task.status))} · ${esc(formatTime(task.created_at))}</span>
+        </button>`).join("");
+      box.querySelectorAll(".history-item").forEach((node) => {
+        node.addEventListener("click", () => selectTask(node.dataset.id));
+      });
+    }
+
+    async function loadHistory() {
+      const request = ++state.historySeq;
+      try {
+        const data = await api("/api/tasks?page=1&page_size=8", { cache: "no-store" });
+        if (request !== state.historySeq) return;
+        state.tasks = data.tasks || [];
+        renderHistory();
+        if (!state.selected && state.tasks.length) {
+          const readable = state.tasks.find((task) => !looksGarbled(task.task));
+          await selectTask((readable || state.tasks[0]).id);
+        }
+      } catch (error) {
+        if (request !== state.historySeq) return;
+        $("historyList").innerHTML = `<div class="empty"><strong>任务读取失败</strong><span>${esc(error.message)}</span></div>`;
+      }
+    }
+
+    function modeSummary(mode) { return MODE_EXPLAINS[mode] || MODE_EXPLAINS.task; }
+
+    function toolLabel(name) { return TOOL_LABELS[name] || name || "工具步骤"; }
+
+    function renderHow(detail) {
+      const attempts = Array.isArray(detail.result?.attempts) ? detail.result.attempts : [];
+      const list = $("howList");
+      $("howCount").textContent = attempts.length ? `${attempts.length} 次工具调用` : "暂无步骤";
+      if (attempts.length) {
+        const groups = [];
+        attempts.forEach((attempt) => {
+          const last = groups[groups.length - 1];
+          if (last && last.tool === attempt.tool) last.items.push(attempt);
+          else groups.push({ tool: attempt.tool, items: [attempt] });
+        });
+        list.innerHTML = groups.map((group, index) => {
+          const count = group.items.length;
+          const failed = group.items.some((item) => item.receipt && item.receipt.ok === false);
+          const firstNo = group.items[0].attempt_no || index + 1;
+          const lastNo = group.items[group.items.length - 1].attempt_no || firstNo;
+          const numberText = count > 1 ? `第 ${firstNo}–${lastNo} 次` : `第 ${firstNo} 次`;
+          return `<li class="how-item">
+            <span class="tool-no">${index + 1}</span>
+            <span class="how-copy"><b>${esc(toolLabel(group.tool))}${count > 1 ? ` ×${count}` : ""}</b><span>${esc(numberText)}尝试 · ${failed ? "其中有失败" : "已完成"}</span></span>
+            <span class="how-state ${failed ? "bad" : ""}">${failed ? "有失败" : "完成"}</span>
+          </li>`;
+        }).join("");
+        return;
+      }
+      let text = "还没有工具调用。";
+      if (detail.status === "queued") text = "任务已排队，马上开始。";
+      else if (detail.status === "running") text = "AI 正在做第一步，稍后这里会出现它读的文件和跑的命令。";
+      else if (detail.mode === "review") text = "审查模式只做静态检查和测试。";
+      else if (detail.mode === "task") text = "这次没有调用工具。";
+      list.innerHTML = `<li class="how-empty"><span class="tool-no">·</span><span>${esc(text)}</span></li>`;
+    }
+
+    function renderCurrent() {
+      const detail = state.detail;
+      if (!detail) {
+        $("currentTitle").textContent = "还没有任务";
+        $("currentMeta").innerHTML = "";
+        $("statusBadge").className = "status-badge";
+        $("statusBadge").textContent = "等待任务";
+        $("statusSentence").textContent = "从上面发一个任务，AI 就会开始。";
+        $("currentEmpty").hidden = false;
+        $("currentBody").hidden = true;
+        return;
+      }
+      const status = detail.status || "unknown";
+      const result = detail.result || {};
+      const taskText = taskDisplay(detail);
+      $("currentTitle").textContent = taskText;
+      $("currentMeta").innerHTML = `
+        <span class="meta-chip">模式 <b>${esc(modeLabel(detail.mode))}</b></span>
+        <span class="meta-chip">权限 <b>${detail.write ? "可写" : "只读"}</b></span>
+        <span class="meta-chip">时间 <b>${esc(formatTime(detail.created_at))}</b></span>
+        <span class="meta-chip">编号 <code>${esc(detail.id)}</code></span>`;
+      $("statusBadge").className = `status-badge ${esc(status)}`;
+      $("statusBadge").textContent = statusLabel(status);
+      const sentence = {
+        queued: "任务已收到，正在等执行位。",
+        running: "AI 正在做，下面的步骤会实时更新。",
+        waiting_approval: "AI 遇到了需要你确认的操作，先看参数再决定。",
+        succeeded: "AI 已完成，结果和改动都在下面。",
+        failed: "这次没有做成，先看错误信息。",
+        cancelled: "任务已取消，没有继续执行。",
+        outcome_unknown: "任务已停止，但有工具未回执，结果需要人工确认。",
+        degraded: "AI 做出了改动，但检查没有完全通过，先看风险。",
+        error: "执行过程出错，先看错误信息。"
+      }[status] || "等待状态更新。";
+      $("statusSentence").textContent = sentence;
+      $("currentEmpty").hidden = true;
+      $("currentBody").hidden = false;
+      $("modeExplain").textContent = modeSummary(detail.mode);
+      renderHow(detail);
+
+      const content = result.content || result.summary || detail.error || "";
+      $("resultText").textContent = content || (status === "running" ? "AI 还在执行，完成后会在这里说明。" : "这次没有额外的文字说明。");
+      $("resultHint").textContent = result.review ? `审查${result.review.ok ? "通过" : "未通过"}` : "";
+      renderApproval(detail);
+      renderActions(detail);
+      renderAdvice(detail);
+      renderCode(state.patchTaskId === detail.id ? state.patchData : null);
+    }
+
+    function renderApproval(detail) {
+      const box = $("approvalBox");
+      if (detail.status !== "waiting_approval") {
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+      }
+      const pending = detail.result?.pending || {};
+      box.hidden = false;
+      box.innerHTML = `
+        <b>需要你确认：${esc(toolLabel(pending.tool))}</b>
+        <p>这次操作绑定当前任务和参数，只放行一次。确认参数没问题再通过。</p>
+        <pre>${esc(JSON.stringify(pending.args || {}, null, 2))}</pre>
+        <div class="action-row" style="margin-top:0">
+          <button type="button" class="small-btn gold" data-approve="approved">通过</button>
+          <button type="button" class="small-btn danger" data-approve="rejected">拒绝</button>
+        </div>`;
+      box.querySelectorAll("[data-approve]").forEach((button) => {
+        button.addEventListener("click", () => approve(detail, button.dataset.approve, button));
+      });
+    }
+
+    function renderActions(detail) {
+      const row = $("actionRow");
+      const buttons = [];
+      if (ACTIVE_STATUSES.has(detail.status)) {
+        buttons.push('<button type="button" class="small-btn danger" data-action="cancel">取消任务</button>');
+      }
+      if (["succeeded", "failed", "cancelled", "degraded", "error"].includes(detail.status)) {
+        buttons.push(`<button type="button" class="small-btn gold" data-action="retry">${detail.status === "succeeded" ? "再跑一次" : "重试任务"}</button>`);
+      }
+      row.innerHTML = buttons.join("");
+      row.querySelectorAll("[data-action]").forEach((button) => {
+        button.addEventListener("click", () => {
+          if (button.dataset.action === "cancel") cancelTask(detail.id, button);
+          else retryTask(detail.id, button);
+        });
+      });
+    }
+
+    function renderCode(patchData) {
+      const detail = state.detail;
+      const result = detail?.result || {};
+      const files = Array.isArray(result.changed_files) ? result.changed_files.filter(Boolean) : [];
+      const hasChanges = files.length > 0 || Boolean(result.diff_stat) || Boolean(result.patch_path);
+      const codeState = $("codeState");
+      const codeEmpty = $("codeEmpty");
+      const codeBody = $("codeBody");
+      if (!detail) {
+        codeState.textContent = "等待任务";
+        codeEmpty.querySelector("strong").textContent = "还没有代码改动";
+        codeEmpty.querySelector("span").textContent = "选择“自开发”后，这里会显示新增/修改的文件和补丁预览。";
+        codeEmpty.hidden = false;
+        codeBody.hidden = true;
+        $("showLastPatch").hidden = true;
+        return;
+      }
+      if (!hasChanges) {
+        const running = ACTIVE_STATUSES.has(detail.status);
+        codeState.textContent = running ? "等待 AI 改代码" : "没有改代码";
+        const text = detail.mode === "review"
+          ? "审查任务只读，不会改代码。"
+          : running && detail.mode === "develop"
+            ? "AI 正在隔离工作区写代码，完成后这里出现文件和补丁。"
+            : "这次任务没有产生代码改动。";
+        codeEmpty.querySelector("strong").textContent = codeState.textContent;
+        codeEmpty.querySelector("span").textContent = text;
+        codeEmpty.hidden = false;
+        codeBody.hidden = true;
+        $("showLastPatch").hidden = false;
+        return;
+      }
+      codeEmpty.hidden = true;
+      codeBody.hidden = false;
+      $("showLastPatch").hidden = true;
+      codeState.textContent = files.length ? `${files.length} 个文件` : "有补丁";
+      $("fileChips").innerHTML = files.length
+        ? files.map((file) => `<code class="file-chip" title="${esc(file)}">${esc(file)}</code>`).join("")
+        : '<span class="diff-stat">已生成补丁，但未返回变更文件列表。</span>';
+      $("diffStat").textContent = result.diff_stat || "补丁已生成。";
+      const available = patchData && patchData.available;
+      $("patchName").textContent = available ? `补丁预览${patchData.truncated ? "（已截断）" : ""}` : "补丁预览";
+      $("patchText").textContent = available ? patchData.text : "补丁预览尚未生成或不可用。";
+      $("copyPatch").disabled = !available;
+    }
+
+    function renderAdvice(detail) {
+      const advice = [];
+      const result = detail?.result || {};
+      const status = detail?.status;
+      if (!detail) {
+        advice.push("先发一个任务，我会根据执行过程给出判断。");
+      } else if (status === "waiting_approval") {
+        advice.push("这是一次需要你确认的操作；先核对工具和参数，再决定是否通过。");
+        advice.push("审批只对当前任务、当前参数生效一次，不会给后续任务放行。");
+      } else if (status === "failed" || status === "error" || status === "degraded") {
+        advice.push("先看“AI 的说明”和失败步骤，判断是任务描述不清、权限不足，还是代码检查没过。");
+        advice.push("如果是临时错误，可以点“重试任务”；如果要换做法，建议改任务描述或切换模式。");
+      } else if (status === "succeeded") {
+        if ((result.changed_files || []).length) {
+          advice.push(`AI 改了 ${result.changed_files.length} 个文件；先看文件列表和补丁，再决定是否合入。`);
+          advice.push("自开发只产出补丁，不会自动合并到主仓，这是故意保留的人工闸门。");
+        } else {
+          advice.push("这次任务已完成，但没有改代码；重点看 AI 的说明是否回答了你的问题。");
+          advice.push("如果你要的是代码改动，可以切到“自开发”再发一次更具体的需求。");
+        }
+      } else if (status === "running" || status === "queued") {
+        advice.push("先看“怎么做的”里的步骤；如果第一步就卡住，通常是模型或权限配置的问题。");
+        advice.push("运行中的任务可以取消；完成后重点看结果和代码改动。");
+      } else {
+        advice.push("任务已结束，先看结果和是否需要重试。");
+      }
+      $("adviceList").innerHTML = advice.map((item) => `<li>${esc(item)}</li>`).join("");
+    }
+
+    async function selectTask(taskId) {
+      if (!taskId) return;
+      state.selected = taskId;
+      state.patchData = null;
+      state.patchTaskId = taskId;
+      renderHistory();
+      const request = ++state.detailSeq;
+      try {
+        const detail = await api(`/api/tasks/${encodeURIComponent(taskId)}`, { cache: "no-store" });
+        if (request !== state.detailSeq) return;
+        state.detail = detail;
+        renderCurrent();
+        await loadPatch(detail);
+      } catch (error) {
+        if (request !== state.detailSeq) return;
+        showToast(`任务读取失败：${error.message}`, "error");
+      }
+    }
+
+    async function loadPatch(detail) {
+      const request = ++state.patchSeq;
+      if (!detail?.result?.patch_path) {
+        state.patchData = null;
+        state.patchTaskId = detail?.id || null;
+        renderCode(null);
+        return;
+      }
+      try {
+        const patch = await api(`/api/tasks/${encodeURIComponent(detail.id)}/patch`, { cache: "no-store" });
+        if (request !== state.patchSeq || state.detail?.id !== detail.id) return;
+        state.patchData = patch;
+        state.patchTaskId = detail.id;
+        renderCode(patch);
+      } catch (error) {
+        if (request !== state.patchSeq || state.detail?.id !== detail.id) return;
+        state.patchData = { available: false };
+        state.patchTaskId = detail.id;
+        renderCode(state.patchData);
+      }
+    }
+
+    async function refreshCurrent() {
+      if (!state.selected) return;
+      const request = ++state.detailSeq;
+      try {
+        const detail = await api(`/api/tasks/${encodeURIComponent(state.selected)}`, { cache: "no-store" });
+        if (request !== state.detailSeq) return;
+        state.detail = detail;
+        renderCurrent();
+        await loadPatch(detail);
+      } catch (error) {
+        /* keep the last readable state; next poll can recover */
+      }
+    }
+
+    async function submitTask() {
+      const text = $("task").value.trim();
+      const errorBox = $("formError");
+      if (!text) {
+        errorBox.hidden = false;
+        errorBox.textContent = "先写一句你要 AI 做什么。";
+        $("task").focus();
+        return;
+      }
+      errorBox.hidden = true;
+      const button = $("submit");
+      button.disabled = true;
+      try {
+        const record = await api("/api/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            task: text,
+            mode: state.mode,
+            write: state.mode === "task" ? $("write").checked : state.mode === "develop",
+            dangerous: false
+          })
+        });
+        $("task").value = "";
+        state.selected = record.id;
+        state.detail = record;
+        renderCurrent();
+        renderCode(null);
+        await loadHistory();
+        await refreshCurrent();
+        showToast("任务已交给 AI");
+      } catch (error) {
+        errorBox.hidden = false;
+        errorBox.textContent = `提交失败：${error.message}`;
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function approve(detail, decision, button) {
+      const original = button.textContent;
+      button.disabled = true;
+      button.textContent = "处理中…";
+      try {
+        const pending = detail.result?.pending || {};
+        await api(`/api/tasks/${encodeURIComponent(detail.id)}/approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decision, run_id: detail.run_id || pending.run_id, approval_id: pending.approval_id })
+        });
+        showToast(decision === "approved" ? "已通过，AI 继续执行" : "已拒绝，操作没有执行");
+        await refreshCurrent();
+      } catch (error) {
+        showToast(`审批失败：${error.message}`, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = original;
+      }
+    }
+
+    async function cancelTask(taskId, button) {
+      if (!window.confirm("取消这个任务？运行中的任务会通知 M1 停止后续工具。")) return;
+      button.disabled = true;
+      try {
+        await api(`/api/tasks/${encodeURIComponent(taskId)}/cancel`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}"
+        });
+        showToast("任务已取消");
+        await refreshCurrent();
+      } catch (error) {
+        showToast(`取消失败：${error.message}`, "error");
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function retryTask(taskId, button) {
+      if (!window.confirm("按相同参数创建一个新任务？危险操作需要重新审批。")) return;
+      button.disabled = true;
+      try {
+        const record = await api(`/api/tasks/${encodeURIComponent(taskId)}/retry`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}"
+        });
+        state.selected = record.id;
+        await loadHistory();
+        await refreshCurrent();
+        showToast("已创建重试任务");
+      } catch (error) {
+        showToast(`重试失败：${error.message}`, "error");
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function copyPatch() {
+      const text = $("patchText").textContent || "";
+      if (!text || $("copyPatch").disabled) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("补丁已复制");
+      } catch (error) {
+        showToast("复制失败，请手动选中补丁内容", "error");
+      }
+    }
+
+    async function openLatestPatch() {
+      const button = $("showLastPatch");
+      const original = button.textContent;
+      button.disabled = true;
+      button.textContent = "查找中…";
+      try {
+        const data = await api("/api/tasks?page=1&page_size=100", { cache: "no-store" });
+        const candidates = (data.tasks || []).filter((item) => item.mode === "develop");
+        for (const candidate of candidates.slice(0, 12)) {
+          const detail = await api(`/api/tasks/${encodeURIComponent(candidate.id)}`, { cache: "no-store" });
+          if (detail.result?.patch_path) {
+            await selectTask(candidate.id);
+            showToast("已打开最近一次自开发改动");
+            return;
+          }
+        }
+        showToast("最近没有可用的自开发补丁", "error");
+      } catch (error) {
+        showToast(`查找失败：${error.message}`, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = original;
+      }
+    }
+
+    document.querySelectorAll("#modes .mode-btn").forEach((node) => {
+      node.addEventListener("click", () => setMode(node.dataset.mode));
+    });
+    document.querySelectorAll(".quick-chip").forEach((node) => {
+      node.addEventListener("click", () => {
+        $("task").value = node.dataset.template || "";
+        setMode(node.dataset.mode || "task");
+        $("formError").hidden = true;
+        $("task").focus();
+      });
+    });
+    $("write").addEventListener("change", () => {
+      $("permissionHint").textContent = $("write").checked
+        ? "可写：允许改文件和跑测试，写操作按任务授权。"
+        : "默认只读：只看文件，不改代码。";
+    });
+    $("submit").addEventListener("click", submitTask);
+    $("task").addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        submitTask();
+      }
+    });
+    $("refresh").addEventListener("click", async () => {
+      const button = $("refresh");
+      button.classList.add("spinning");
+      try { await Promise.allSettled([loadHealth(), loadProject(), loadHistory(), refreshCurrent()]); }
+      finally { setTimeout(() => button.classList.remove("spinning"), 450); }
+    });
+    $("copyPatch").addEventListener("click", copyPatch);
+    $("showLastPatch").addEventListener("click", openLatestPatch);
+
+    setMode("task");
+    loadHealth();
+    loadProject();
+    loadHistory();
+    state.healthTimer = setInterval(loadHealth, 15000);
+    state.projectTimer = setInterval(loadProject, 60000);
+    state.pollTimer = setInterval(async () => {
+      await loadHistory();
+      if (state.selected && (!state.detail || ACTIVE_STATUSES.has(state.detail.status))) {
+        await refreshCurrent();
+      }
+    }, 2500);
+  </script>
+  <script>
+    (() => {
+      const ping = () => fetch("/api/session/ping", { cache: "no-store" }).catch(() => {});
+      ping();
+      setInterval(ping, 15000);
+      window.addEventListener("pagehide", () => {
+        navigator.sendBeacon("/api/session/leave");
+      });
+    })();
+  </script>
+</body>
+</html>

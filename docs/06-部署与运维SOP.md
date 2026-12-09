@@ -26,10 +26,15 @@ DEEPSEEK_API_KEY
 DEEPSEEK_MODEL=deepseek-flash
 BANDI_M1_MODE=http
 BANDI_M1_URL=http://127.0.0.1:18080
-BANDI_M1_TOKEN=<optional-local-token>
+BANDI_M1_TOKEN=<required-local-token>
+BANDI_HTTP_ALLOW=
+FEISHU_AGENT_PROVIDER=
+BANDI_SCHEDULER_AGENT=0
 ```
 
-可选：`BANDI_M1_TOKEN`。未设置时 M1 不校验授权头；设置后除 `GET /health` 外的所有 M1 接口都要求 `Authorization: Bearer <token>`。M1 和 V2 必须使用同一个值；token 只放服务账号环境变量，不写仓库、日志或命令行历史。
+必填：`BANDI_M1_TOKEN`。M1 启动时会拒绝空 token；除 `GET /health` 外的所有 M1 接口都要求 `Authorization: Bearer <token>`。M1 和 V2 必须使用同一个值；token 只放服务账号环境变量，不写仓库、日志或命令行历史。`tools\open-local-web.ps1`、`tools\open-feishu-service.ps1` 和自启动包装器会优先使用显式环境变量，其次读取 `var\autostart\m1-token.txt`。`shell.test` 默认关闭，只有受信主机显式设置 `BANDI_ALLOW_UNSANDBOXED_TESTS=1` 才允许运行测试命令；worktree 不是进程沙箱。`BANDI_HTTP_ALLOW` 是逗号分隔的 `http.get` 主机白名单；留空表示 Agent 不能发起外网请求，填入域名时仍会拒绝私有地址和 3xx 重定向。`BANDI_SCHEDULER_AGENT=1` 会让飞书派单调度使用真实模型 Agent，必须同时配置 `FEISHU_AGENT_PROVIDER` 和对应 provider 密钥；留空/0 时仍使用确定性场景。
+
+本地临时工作台用 `tools\open-local-web.ps1` 启动时，页面每 15 秒调用 `/api/session/ping`；关闭标签页会发送 pagehide 离开信号，约 5 秒后 Web 自动退出并停掉本次启动的 M1，退出时最多等 3 秒让任务收尾后强制结束进程；没有收到离开信号时按 90 秒心跳超时兜底。`--exit-on-idle`/`--page-close-grace` 可调整超时；通过自启动注册的常驻服务不启用该退出策略。
 
 审批过期：M1 在每次 HTTP 请求前清理过期的 pending 审批；过期单视为拒绝，run 收尾为 `cancelled` 并释放 reserved 预算。审批卡片的有效期由 `BANDI_APPROVAL_TTL_SECONDS` 控制，生产环境不建议设置过长。
 
@@ -46,9 +51,10 @@ python -m bandi.ops validate --feishu --model
 
 ## 3. 启动顺序
 
-1. 启动 M1：
+1. 启动 M1（先设置非空 token；M1 与后续 V2 进程必须一致）：
 
 ```powershell
+$env:BANDI_M1_TOKEN = "<required-local-token>"
 java -jar .\m1\target\m1.jar --port 18080 --data .\var\m1 --contracts .\vendor\m1-contract
 ```
 
@@ -66,7 +72,7 @@ $env:PYTHONPATH = "E:\Ai员工\v2"
 python -m bandi.feishu.service
 ```
 
-本地 Web 启动时先恢复中断任务：只读 M1 状态，不自动重试可能已产生副作用的 run。M1 `waiting_approval` 回到等待审批；终态直接同步；`running/created` 用 `finish(failed)` 收尾，预算释放，有未回执 attempt 时落 `outcome_unknown`。飞书调度器仍使用既有的 `recover_interrupted()` 死信策略。
+本地 Web 启动时先恢复中断任务：只读 M1 状态，不自动重试可能已产生副作用的 run。M1 `waiting_approval` 回到等待审批；终态直接同步；`running/created` 用 `finish(failed)` 收尾，预算释放，有未回执 attempt 时落 `outcome_unknown`。飞书调度器仍使用既有的 `recover_interrupted()` 死信策略。飞书服务启动时会获取 `var\feishu-service.lock` 单实例锁；已有实例运行时新进程以退出码 3 退出，避免两个长连接同时消费同一租户事件。
 
 ### 3.1 开机自启动（计划任务）
 
@@ -89,7 +95,7 @@ python -m bandi.feishu.service
 .\tools\install-autostart.ps1 -Action Uninstall -Apply
 ```
 
-脚本在 `var\autostart\` 生成 `m1.cmd`、`web.cmd`，勾选 `-IncludeFeishu` 时再生成 `feishu.cmd`；包装器不写入任何密钥。计划任务使用当前用户登录触发，失败后重试 3 次，执行时间不设上限。密钥必须提前放在服务账号的用户环境变量中（`SENSENOVA_API_KEY`、`FEISHU_*`），脚本只检查，不打印也不落盘。
+脚本在 `var\autostart\` 生成 `m1.cmd`、`web.cmd`，勾选 `-IncludeFeishu` 时再生成 `feishu.cmd`；包装器会从 `var\autostart\m1-token.txt` 读取同一个 `BANDI_M1_TOKEN`，避免把 token 写进命令行或仓库。`-Apply` 首次安装时会生成随机 token 文件；该文件属于运行时密钥，必须限制为当前服务账号可读，不能提交 Git。其他密钥（`SENSENOVA_API_KEY`、`FEISHU_*`）仍需提前放在服务账号的用户环境变量中，脚本只检查，不打印也不落盘。计划任务使用当前用户登录触发，失败后重试 3 次，执行时间不设上限。
 
 注意：这是“登录时自启动”的计划任务，不是 NSSM/Windows Service 系统服务；真实目标机仍需验证注销/重启后的启动、日志轮转和失败告警。
 

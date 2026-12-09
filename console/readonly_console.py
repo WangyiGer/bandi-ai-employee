@@ -86,7 +86,7 @@ def run_gui(data: ConsoleData) -> None:
     from tkinter import ttk
 
     root = tk.Tk()
-    root.title("班底 · 只读控制台")
+    root.title("小臭屋 · 只读控制台")
     root.geometry("1080x680")
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True)
@@ -146,7 +146,7 @@ def run_gui(data: ConsoleData) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="班底只读控制台")
+    parser = argparse.ArgumentParser(description="小臭屋只读控制台")
     parser.add_argument("--json", action="store_true", help="输出 JSON（无窗口）")
     parser.add_argument("--gui", action="store_true", help="打开 tkinter 只读窗口")
     parser.add_argument("--m1", default=None, help="M1 base url")

@@ -112,8 +112,11 @@ class GovernanceStore:
     def grant(self, dispatch_id: str, now: datetime | None = None) -> None:
         now = now or datetime.now(CST)
         with self._lock, self.connection:
+            # Never reset an already consumed grant. A stale/duplicate approval
+            # card must not turn a used grant back into a fresh permission.
             self.connection.execute(
-                "INSERT OR REPLACE INTO grants (dispatch_id, granted_at, consumed) VALUES (?, ?, 0)",
+                "INSERT INTO grants (dispatch_id, granted_at, consumed) VALUES (?, ?, 0) "
+                "ON CONFLICT(dispatch_id) DO NOTHING",
                 (dispatch_id, now.isoformat(timespec="seconds")),
             )
 

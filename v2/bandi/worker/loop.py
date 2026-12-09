@@ -22,7 +22,7 @@ RECOVERABLE_TOOLS = frozenset({"fs.read", "fs.list", "git.status"})
 def default_system_prompt(boundary: dict[str, Any] | None = None) -> str:
     boundary = boundary or {}
     return (
-        "你是班底（Bandi）的 AI 员工 worker。你只处理当前任务，不能越权。\n"
+        "你是小臭屋的 AI 员工 worker。你只处理当前任务，不能越权。\n"
         "规则：\n"
         "1. 只使用提供的工具；不要编造工具结果。\n"
         "2. 文件操作必须在 boundary allow 内，deny 内一律拒绝。\n"

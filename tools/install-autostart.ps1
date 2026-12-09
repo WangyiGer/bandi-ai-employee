@@ -28,8 +28,12 @@ $stateDir = Join-Path $Root 'var\autostart'
 $m1Log = Join-Path $logDir 'autostart-m1.out.log'
 $webLog = Join-Path $logDir 'autostart-web.out.log'
 $feishuLog = Join-Path $Root 'var\feishu-uat\autostart-feishu.out.log'
+$tokenPath = Join-Path $stateDir 'm1-token.txt'
 
 $jar = Join-Path $Root 'm1\target\m1.jar'
+if (-not (Test-Path -LiteralPath $jar)) {
+    $jar = Join-Path $Root 'var\releases\v1.0.0-rc.5\m1.jar'
+}
 if (-not (Test-Path -LiteralPath $jar)) {
     $jar = Join-Path $Root 'var\releases\v1.0.0-rc.4\m1.jar'
 }
@@ -182,6 +186,7 @@ if ($Action -eq 'Status') {
             web = (Test-Path -LiteralPath (Join-Path $stateDir 'web.cmd'))
             feishu = (Test-Path -LiteralPath (Join-Path $stateDir 'feishu.cmd'))
         }
+        token_configured = (Test-Path -LiteralPath $tokenPath)
     } | ConvertTo-Json -Depth 5
     exit 0
 }
@@ -204,9 +209,24 @@ if ($Action -eq 'Uninstall') {
     exit 0
 }
 
+if ($Apply) {
+    New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+    $existingToken = if (Test-Path -LiteralPath $tokenPath) {
+        (Get-Content -LiteralPath $tokenPath -Raw -ErrorAction SilentlyContinue).Trim()
+    } else { '' }
+    if ([string]::IsNullOrWhiteSpace($existingToken)) {
+        Set-Content -LiteralPath $tokenPath -Value ([guid]::NewGuid().ToString('N')) -NoNewline -Encoding Default
+        Write-Host "generated M1 token: $tokenPath"
+    }
+} else {
+    Write-Host "[dry-run] would ensure M1 token file: $tokenPath"
+}
+
 $m1Wrapper = @"
 @echo off
 cd /d "$Root"
+set "BANDI_M1_TOKEN_FILE=$tokenPath"
+for /f "usebackq delims=" %%T in ("%BANDI_M1_TOKEN_FILE%") do set "BANDI_M1_TOKEN=%%T"
 "$javaExe" -jar "$jar" --port $M1Port --data "$(Join-Path $Root 'var\m1')" --contracts "$(Join-Path $Root 'vendor\m1-contract')" >> "$m1Log" 2>&1
 "@
 
@@ -215,6 +235,8 @@ $webWrapper = @"
 set "BANDI_ROOT=$Root"
 set "BANDI_M1_URL=http://127.0.0.1:$M1Port"
 set "BANDI_M1_MODE=http"
+set "BANDI_M1_TOKEN_FILE=$tokenPath"
+for /f "usebackq delims=" %%T in ("%BANDI_M1_TOKEN_FILE%") do set "BANDI_M1_TOKEN=%%T"
 cd /d "$v2"
 "$pythonExe" -m bandi.local_web --port $WebPort --provider openai --api-key-env SENSENOVA_API_KEY --model sensenova-6.8-flash-lite --base-url https://token.sensenova.cn/v1 --m1-mode http --max-turns 12 >> "$webLog" 2>&1
 "@
@@ -235,6 +257,8 @@ if ($IncludeFeishu) {
 set "BANDI_ROOT=$Root"
 set "BANDI_M1_URL=http://127.0.0.1:$M1Port"
 set "BANDI_M1_MODE=http"
+set "BANDI_M1_TOKEN_FILE=$tokenPath"
+for /f "usebackq delims=" %%T in ("%BANDI_M1_TOKEN_FILE%") do set "BANDI_M1_TOKEN=%%T"
 cd /d "$v2"
 "$pythonExe" -m bandi.feishu.service >> "$feishuLog" 2>&1
 "@
@@ -246,4 +270,4 @@ cd /d "$v2"
     }
 }
 
-Write-Host 'done. Secrets must be configured in the service account environment; this script never writes them.'
+Write-Host 'done. M1 token is stored under var\autostart; other secrets must be configured in the service account environment.'

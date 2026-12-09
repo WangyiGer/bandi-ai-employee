@@ -373,7 +373,7 @@ def run_gate(task_path: Path, *, strict_docs: bool = False, resume: bool = False
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="班底八步交付门禁")
+    parser = argparse.ArgumentParser(description="小臭屋八步交付门禁")
     parser.add_argument("--task", required=True, help="TASK 卡路径（读取 _Boundary_）")
     parser.add_argument("--strict-docs", action="store_true", help="严格文档模式：缺 RESULT 回执即判红")
     parser.add_argument("--resume", action="store_true", help="从上次失败步续跑")

@@ -43,7 +43,7 @@ class FeishuGateway:
             return {"ignored": True, "event_type": event_type}
         if not event_id:
             return {"error": "missing_event_id"}
-        if self.dedup.seen(event_id):
+        if not self.dedup.claim(event_id):
             return {"dup": True, "event_id": event_id}
 
         body = event.get("event") or {}
@@ -55,12 +55,12 @@ class FeishuGateway:
         if not text:
             self.outbox.send(chat_id, cards.alert_card(None, "收到空消息", "只支持文本派活"),
                              card_type="alert")
-            self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1")
+            self.dedup.commit(event_id, event_type=event_type or "im.message.receive_v1")
             return {"dup": False, "error": "empty_text"}
 
         is_dispatch = text.startswith(("派单:", "执行:"))
         if not is_dispatch and text.startswith("权限:") and self.agent_service is None:
-            self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1")
+            self.dedup.commit(event_id, event_type=event_type or "im.message.receive_v1")
             self.outbox.send(chat_id, cards.alert_card(None, "Agent 未配置", "权限任务不会转入派单队列"),
                              card_type="alert")
             return {"dup": False, "error": "agent_not_configured", "event_id": event_id}
@@ -70,17 +70,16 @@ class FeishuGateway:
             try:
                 task_text, write, dangerous = self._parse_agent_request(text)
             except ValueError as exc:
-                self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1")
+                self.dedup.commit(event_id, event_type=event_type or "im.message.receive_v1")
                 self.outbox.send(chat_id, cards.alert_card(None, "权限格式不正确", str(exc)),
                                  card_type="alert")
                 return {"dup": False, "error": "invalid_agent_permission", "event_id": event_id}
             if (write or dangerous) and not self._agent_operator_allowed(requester):
-                self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1")
+                self.dedup.commit(event_id, event_type=event_type or "im.message.receive_v1")
                 self.outbox.send(chat_id, cards.alert_card(None, "无权限提交写/危险任务",
                                                        "仅白名单操作者可显式提升单任务权限"),
                                  card_type="alert")
                 return {"dup": False, "error": "agent_permission_denied", "event_id": event_id}
-            self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1")
             try:
                 record = self.agent_service.submit(
                     task_text, write=write, dangerous=dangerous,
@@ -88,9 +87,14 @@ class FeishuGateway:
                              "requester": requester, "event_id": event_id},
                 )
             except ValueError as exc:
+                self.dedup.commit(event_id, event_type=event_type or "im.message.receive_v1")
                 self.outbox.send(chat_id, cards.alert_card(None, "Agent 任务无效", str(exc)),
                                  card_type="alert")
                 return {"dup": False, "error": "invalid_agent_task", "event_id": event_id}
+            except Exception:
+                self.dedup.release(event_id)
+                raise
+            self.dedup.commit(event_id, event_type=event_type or "im.message.receive_v1")
             return {"dup": False, "mode": "agent", "accepted": True,
                     "task_id": record["id"], "event_id": event_id}
 
@@ -102,7 +106,7 @@ class FeishuGateway:
                 self.queue.submit(dispatch, status="awaiting_approval")
                 self.outbox.send(chat_id, cards.dispatch_approval_card(dispatch, decision.reason),
                                  card_type="approval")
-                self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1",
+                self.dedup.commit(event_id, event_type=event_type or "im.message.receive_v1",
                                 dispatch_id=dispatch.dispatch_id)
                 return {
                     "dup": False,
@@ -114,13 +118,13 @@ class FeishuGateway:
             self.outbox.send(chat_id, cards.alert_card(None, "治理闸拒绝开工",
                                                        str(decision.reason.get("kind"))),
                              card_type="alert")
-            self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1")
+            self.dedup.commit(event_id, event_type=event_type or "im.message.receive_v1")
             return {"dup": False, "allowed": False, "reason": decision.reason}
 
         payload = self.queue.submit(dispatch)
         position = self.queue.position(dispatch.dispatch_id)
         self.outbox.send(chat_id, cards.confirm_card(dispatch, position), card_type="confirm")
-        self.dedup.mark(event_id, event_type=event_type or "im.message.receive_v1",
+        self.dedup.commit(event_id, event_type=event_type or "im.message.receive_v1",
                         dispatch_id=dispatch.dispatch_id)
         return {
             "dup": False,
@@ -208,25 +212,37 @@ class FeishuGateway:
 
     def handle_card_action(self, event: dict[str, Any]) -> dict[str, Any]:
         event_id = str((event.get("header") or {}).get("event_id") or event.get("event_id") or "")
-        if event_id and self.dedup.seen(f"card:{event_id}"):
+        if event_id and not self.dedup.claim(f"card:{event_id}"):
             return {"dup": True, "event_id": event_id, "toast": "重复操作已忽略"}
         value = ((event.get("action") or {}).get("value") or {})
         if not isinstance(value, dict):
+            if event_id:
+                self.dedup.release(f"card:{event_id}")
             return {"error": "invalid_action_value"}
         operator = str((event.get("operator") or {}).get("open_id") or "unknown")
         kind = value.get("kind")
-        if kind == "dispatch_approval":
-            dispatch_id = str(value.get("dispatch_id") or "")
-            decision = str(value.get("decision") or "")
-            result = self._resolve_dispatch(dispatch_id, decision, operator)
-        elif kind == "run_approval":
-            result = self._resolve_run(value, operator, event_id)
-        elif kind == "agent_approval":
-            result = self._resolve_agent(value, operator)
-        else:
-            return {"error": "unknown_action_kind", "kind": kind}
-        if event_id and not result.get("error"):
-            self.dedup.mark(f"card:{event_id}", event_type="card.action.trigger")
+        try:
+            if kind == "dispatch_approval":
+                dispatch_id = str(value.get("dispatch_id") or "")
+                decision = str(value.get("decision") or "")
+                result = self._resolve_dispatch(dispatch_id, decision, operator)
+            elif kind == "run_approval":
+                result = self._resolve_run(value, operator, event_id)
+            elif kind == "agent_approval":
+                result = self._resolve_agent(value, operator)
+            else:
+                if event_id:
+                    self.dedup.release(f"card:{event_id}")
+                return {"error": "unknown_action_kind", "kind": kind}
+        except Exception:
+            if event_id:
+                self.dedup.release(f"card:{event_id}")
+            raise
+        if event_id:
+            if result.get("error"):
+                self.dedup.release(f"card:{event_id}")
+            else:
+                self.dedup.commit(f"card:{event_id}", event_type="card.action.trigger")
         return result
 
     def _resolve_agent(self, value: dict[str, Any], operator: str) -> dict[str, Any]:

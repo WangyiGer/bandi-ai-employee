@@ -15,6 +15,12 @@ M1_URL = os.environ.get("BANDI_M1_URL", "http://127.0.0.1:18080")
 M1_MODE = os.environ.get("BANDI_M1_MODE", "stub")
 M1_TIMEOUT = float(os.environ.get("BANDI_M1_TIMEOUT", "15"))
 M1_TOKEN = os.environ.get("BANDI_M1_TOKEN", "").strip()
+# Explicit host allowlist for http.get; empty means the tool is unavailable.
+HTTP_ALLOW = tuple(
+    item.strip().lower()
+    for item in os.environ.get("BANDI_HTTP_ALLOW", "").split(",")
+    if item.strip()
+)
 
 FEISHU_APP_ID = os.environ.get("FEISHU_APP_ID", "")
 FEISHU_APP_SECRET = os.environ.get("FEISHU_APP_SECRET", "")

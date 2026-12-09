@@ -37,6 +37,9 @@ try {
 
     $data = Join-Path $work "m1data"
     New-Item -ItemType Directory -Force -Path $data | Out-Null
+    if (-not $env:BANDI_M1_TOKEN) {
+        $env:BANDI_M1_TOKEN = [guid]::NewGuid().ToString('N')
+    }
     $m1 = Start-Process -FilePath "java" -ArgumentList @(
         "-jar", (Join-Path $pkg.FullName "m1.jar"),
         "--port", "$Port",

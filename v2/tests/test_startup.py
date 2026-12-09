@@ -25,6 +25,21 @@ def test_require_model_checks_env(monkeypatch):
     assert any("DEEPSEEK_API_KEY" in item for item in result["errors"])
 
 
+def test_require_m1_token_rejects_blank(monkeypatch):
+    monkeypatch.setattr(config, "M1_TOKEN", "")
+    result = validate(require_m1_token=True, check_contract=False)
+    assert result["ok"] is False
+    assert any("BANDI_M1_TOKEN" in item for item in result["errors"])
+
+
+def test_scheduler_agent_requires_provider(monkeypatch):
+    monkeypatch.setenv("BANDI_SCHEDULER_AGENT", "1")
+    monkeypatch.delenv("FEISHU_AGENT_PROVIDER", raising=False)
+    result = validate(check_contract=False)
+    assert result["ok"] is False
+    assert any("FEISHU_AGENT_PROVIDER" in item for item in result["errors"])
+
+
 def test_service_check_fails_without_feishu_credentials(monkeypatch):
     from bandi.feishu.service import main
     monkeypatch.setattr(config, "FEISHU_APP_ID", "")

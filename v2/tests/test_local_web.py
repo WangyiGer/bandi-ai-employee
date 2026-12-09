@@ -11,6 +11,7 @@ import urllib.request
 import pytest
 
 from bandi import config
+from bandi import local_web
 from bandi.local_web import LocalTaskService, TaskStore, make_server
 from bandi.errors import ConflictError, TaskStateError
 
@@ -56,6 +57,14 @@ class ExpiredClient(FakeClient):
                             code="approval_expired")
 
 
+class TerminalCancelClient(CancelClient):
+    def cancel_run(self, run_id, idempotency_key, reason="manual_cancel"):
+        raise ConflictError("run is already terminal", status=409, code="already_terminal")
+
+    def get_run(self, run_id):
+        return {"run_id": run_id, "status": "outcome_unknown"}
+
+
 class SlowApproveClient(FakeClient):
     def __init__(self):
         super().__init__()
@@ -77,7 +86,7 @@ class FakeReport:
                 "changed_files": [], "counts": {"error": 0, "warn": 0, "info": 0}}
 
 
-def fake_reviewer(*, root, run_tests):
+def fake_reviewer(*, root, run_tests, cancel_event=None):
     return FakeReport()
 
 
@@ -299,6 +308,45 @@ def test_http_health_and_submit(tmp_path):
         server.shutdown()
         server.server_close()
         service.close()
+
+
+def test_http_progress_snapshot(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/progress", timeout=10) as response:
+            payload = json.loads(response.read())
+        assert payload["head"]
+        assert payload["stage"]["id"] == "M4"
+        assert len(payload["milestones"]) == 6
+        assert len(payload["modules"]) >= 4
+        assert any(item["label"] == "Python" for item in payload["checks"])
+        assert payload["production_release"] is False
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3) as response:
+            assert "简洁工作台" in response.read().decode("utf-8")
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/advanced.html", timeout=3) as response:
+            assert "本地控制台" in response.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        service.close()
+
+
+def test_patch_preview_is_scoped_to_selfdev_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_web.config, "VAR", tmp_path / "var")
+    run_dir = tmp_path / "var" / "selfdev" / "runs" / "sd-test"
+    run_dir.mkdir(parents=True)
+    patch = run_dir / "changes.patch"
+    patch.write_text("diff --git a/x b/x\n+hello\n", encoding="utf-8")
+    preview = local_web._patch_preview({"result": {"patch_path": str(patch)}})
+    assert preview["available"] is True
+    assert preview["text"].startswith("diff --git")
+    outside = tmp_path / "outside.patch"
+    outside.write_text("not allowed", encoding="utf-8")
+    assert local_web._patch_preview({"result": {"patch_path": str(outside)}})["available"] is False
 
 
 def test_http_rejects_cross_origin_post(tmp_path):
@@ -534,6 +582,20 @@ def test_cancel_waiting_approval_releases_m1_and_marks_cancelled(tmp_path):
         assert cancelled["result"]["cancel"]["reason"] == "不需要了"
         assert client.cancel_calls[0][0] == "run-wait"
         assert client.cancel_calls[0][2] == "不需要了"
+    finally:
+        service.close()
+
+
+def test_cancel_already_terminal_reconciles_local_state(tmp_path):
+    client = TerminalCancelClient()
+    service = LocalTaskService(runner=fake_waiting, db_path=tmp_path / "tasks.db",
+                               client=client)
+    try:
+        record = service.submit("删旧日志", write=True, dangerous=True)
+        assert wait_done(service, record["id"])["status"] == "waiting_approval"
+        cancelled = service.cancel(record["id"])
+        assert cancelled["status"] == "outcome_unknown"
+        assert "对账" in (cancelled.get("error") or "")
     finally:
         service.close()
 
@@ -1124,3 +1186,64 @@ def test_close_waits_for_result_listener(tmp_path):
             closer.join(2)
         else:
             service.close()
+
+
+def test_session_heartbeat_is_tracked(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
+    server = make_server(0, service)
+    monitor = local_web.SessionMonitor(server, 60)
+    server.RequestHandlerClass.session_monitor = monitor
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/session/ping", timeout=3) as response:
+            payload = json.loads(response.read())
+        assert payload == {"ok": True}
+        assert monitor.last_seen is not None
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/session/leave",
+            data=b"{}", method="POST", headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert json.loads(response.read()) == {"ok": True}
+        assert monitor.left_at is not None
+    finally:
+        server.shutdown()
+        server.server_close()
+        service.close()
+
+
+def test_session_monitor_expires_without_heartbeat():
+    closed = threading.Event()
+
+    class FakeServer:
+        def shutdown(self):
+            closed.set()
+
+    monitor = local_web.SessionMonitor(FakeServer(), 1)
+    monitor.ping()
+    monitor.start()
+    try:
+        assert closed.wait(2)
+        assert monitor.expired is True
+    finally:
+        monitor.stop()
+
+
+def test_session_monitor_pagehide_uses_short_grace():
+    closed = threading.Event()
+
+    class FakeServer:
+        def shutdown(self):
+            closed.set()
+
+    monitor = local_web.SessionMonitor(FakeServer(), 60, leave_grace=1)
+    monitor.ping()
+    monitor.leave()
+    monitor.start()
+    try:
+        assert closed.wait(2)
+        assert monitor.expired is True
+    finally:
+        monitor.stop()

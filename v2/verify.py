@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,7 @@ from bandi.governance.store import GovernanceStore  # noqa: E402
 from bandi.ledger import JsonlLedger  # noqa: E402
 from bandi.m1client import HttpM1Client  # noqa: E402
 from bandi.scheduler.scheduler import PendingStore, Scheduler  # noqa: E402
+from bandi.worker.tools.executor import ToolExecutor  # noqa: E402
 
 CST = timezone(timedelta(hours=8))
 M1_JAR = ROOT / "m1" / "target" / "m1.jar"
@@ -96,12 +98,13 @@ def _stop_process(process: subprocess.Popen) -> None:
         process.kill()
 
 
-def start_m1(port: int | None, data_dir: Path) -> tuple[subprocess.Popen | None, str]:
+def start_m1(port: int | None, data_dir: Path) -> tuple[subprocess.Popen | None, str, str]:
     external = os.environ.get("BANDI_M1_URL")
+    external_token = os.environ.get("BANDI_M1_TOKEN", "").strip()
     if external:
         try:
-            HttpM1Client(external, timeout=2).health()
-            return None, external.rstrip("/")
+            HttpM1Client(external, timeout=2, token=external_token).health()
+            return None, external.rstrip("/"), external_token
         except Exception:  # noqa: BLE001
             pass
     jar = ensure_jar()
@@ -113,18 +116,21 @@ def start_m1(port: int | None, data_dir: Path) -> tuple[subprocess.Popen | None,
     port = port or _free_port()
     log_path = VERIFY_DIR / f"m1-{port}.log"
     log = log_path.open("a", encoding="utf-8")
+    token = external_token or secrets.token_hex(16)
+    env = dict(os.environ)
+    env["BANDI_M1_TOKEN"] = token
     process = subprocess.Popen(
         [java, "-jar", str(jar), "--port", str(port), "--data", str(data_dir),
          "--contracts", str(config.CONTRACT_ROOT)],
-        cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT,
+        cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT,
     )
     base = f"http://127.0.0.1:{port}"
     for _ in range(120):
         if process.poll() is not None:
             raise VerifyError(f"M1 exited early with {process.returncode}; see {log_path}")
         try:
-            HttpM1Client(base, timeout=1).health()
-            return process, base
+            HttpM1Client(base, timeout=1, token=token).health()
+            return process, base, token
         except Exception:  # noqa: BLE001
             time.sleep(0.25)
     _stop_process(process)
@@ -143,9 +149,10 @@ def feishu_event(event_id: str, text: str, chat_id: str = "oc_verify") -> dict:
     }
 
 
-def build_stack(base_url: str, work: Path):
+def build_stack(base_url: str, work: Path, token: str = ""):
     work.mkdir(parents=True, exist_ok=True)
-    client = HttpM1Client(base_url)
+    (work / "README.md").write_text("verify workspace\n", encoding="utf-8")
+    client = HttpM1Client(base_url, token=token)
     store = GovernanceStore(work / "governance.db")
     queue = FileDispatchQueue(work / "queue")
     ledger = JsonlLedger(work / "dedup.jsonl", max_bytes=config.DEDUP_MAX_BYTES)
@@ -154,8 +161,9 @@ def build_stack(base_url: str, work: Path):
     outbox = CardOutbox(FakeTransport(), outbox_store)
     pending = PendingStore(work / "scheduler.db")
     gate = GovernanceGate(store)
+    executor = ToolExecutor(work, allow=["README.md", "var/v2"], deny=[".git"])
     scheduler = Scheduler(queue, client, gate, outbox, store, pool_size=2,
-                          pending_store=pending, run_agent=True)
+                          pending_store=pending, run_agent=True, executor=executor)
     gateway = FeishuGateway(queue, gate, dedup, outbox, client=client, scheduler=scheduler)
     return client, store, queue, dedup, outbox, scheduler, gateway, pending
 
@@ -170,8 +178,9 @@ def _run_id_for(queue: FileDispatchQueue, dispatch_id: str) -> str:
     return str(run_id)
 
 
-def runtime_checks(base_url: str, work: Path) -> list[dict]:
-    client, store, queue, dedup, outbox, scheduler, gateway, pending = build_stack(base_url, work)
+def runtime_checks(base_url: str, work: Path, token: str = "") -> list[dict]:
+    client, store, queue, dedup, outbox, scheduler, gateway, pending = build_stack(
+        base_url, work, token)
     checks: list[dict] = []
     try:
         health = client.health()
@@ -279,7 +288,7 @@ def policy_checks() -> list[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="班底两级验收")
+    parser = argparse.ArgumentParser(description="小臭屋两级验收")
     parser.add_argument("--level", choices=["all", "runtime", "policy"], default="all")
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args(argv)
@@ -303,8 +312,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.level in ("all", "runtime"):
             configured = os.environ.get("BANDI_VERIFY_M1_PORT")
             port = int(configured) if configured else 0
-            process, base_url = start_m1(port, work / "m1")
-            checks = runtime_checks(base_url, work / "v2")
+            process, base_url, token = start_m1(port, work / "m1")
+            checks = runtime_checks(base_url, work / "v2", token)
             passed = sum(1 for check in checks if check["passed"])
             result["runtime"] = {"passed": passed, "total": len(checks), "checks": checks}
             if passed != len(checks):

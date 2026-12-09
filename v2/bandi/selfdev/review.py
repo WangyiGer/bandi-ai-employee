@@ -19,6 +19,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 import tokenize
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -268,50 +270,93 @@ def _changed_files(root: Path) -> list[str]:
     return result
 
 
-def _run_test(name: str, command: list[str], cwd: Path, timeout: float) -> TestResult:
+def _run_test(name: str, command: list[str], cwd: Path, timeout: float,
+              cancel_event: threading.Event | None = None) -> TestResult:
+    if cancel_event is not None and cancel_event.is_set():
+        return TestResult(name, " ".join(command), 130, "cancelled")
+    started = time.monotonic()
     try:
-        completed = subprocess.run(command, cwd=str(cwd), capture_output=True, text=True,
-                                   encoding="utf-8", errors="replace", timeout=timeout,
-                                   env={**os.environ, "PYTHONPATH": str(cwd)},
-                                   shell=False)
-        output = ((completed.stdout or "") + (completed.stderr or ""))[-12_000:]
-        return TestResult(name, " ".join(command), completed.returncode, output)
-    except subprocess.TimeoutExpired:
-        return TestResult(name, " ".join(command), 124, f"timeout after {timeout}s")
+        proc = subprocess.Popen(
+            command, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", shell=False,
+            env={**os.environ, "PYTHONPATH": str(cwd)},
+        )
     except OSError as exc:
         return TestResult(name, " ".join(command), 127, f"{type(exc).__name__}: {exc}")
+    cancelled = False
+    timed_out = False
+    while proc.poll() is None:
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            proc.terminate()
+            break
+        if timeout and time.monotonic() - started > timeout:
+            timed_out = True
+            proc.terminate()
+            break
+        try:
+            proc.wait(timeout=0.2)
+        except subprocess.TimeoutExpired:
+            continue
+    if cancelled or timed_out:
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    stdout, stderr = proc.communicate()
+    output = ((stdout or "") + (stderr or ""))[-12_000:]
+    if cancelled:
+        return TestResult(name, " ".join(command), 130, "cancelled\n" + output)
+    if timed_out:
+        return TestResult(name, " ".join(command), 124, f"timeout after {timeout}s\n" + output)
+    return TestResult(name, " ".join(command), proc.returncode, output)
 
 
-def _run_tests(root: Path, timeout: float) -> list[TestResult]:
+def _run_tests(root: Path, timeout: float,
+               cancel_event: threading.Event | None = None) -> list[TestResult]:
     results: list[TestResult] = []
     v2 = root / "v2"
+    if cancel_event is not None and cancel_event.is_set():
+        return [TestResult("cancelled", "", 130, "cancelled before tests")]
     if (v2 / "tests").is_dir():
         results.append(_run_test("pytest", [sys.executable, "-m", "pytest", "-q"],
-                                 v2, timeout))
+                                 v2, timeout, cancel_event))
+    if cancel_event is not None and cancel_event.is_set():
+        results.append(TestResult("cancelled", "", 130, "cancelled between suites"))
+        return results
     if (root / "m1" / "pom.xml").is_file():
         mvn_ps1 = root / "tools" / "mvn.ps1"
         if mvn_ps1.is_file():
             command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
                        "-File", str(mvn_ps1), "-f", "m1\\pom.xml", "-B", "test"]
-            results.append(_run_test("mvn-test", command, root, timeout))
+            results.append(_run_test("mvn-test", command, root, timeout, cancel_event))
         else:
             results.append(_run_test("mvn-test", ["mvn", "-f", "m1/pom.xml", "-B", "test"],
-                                     root, timeout))
+                                     root, timeout, cancel_event))
     return results
 
 
 def review_repository(root: str | Path = ".", *, run_tests: bool = True,
-                      timeout: float = 180.0) -> ReviewReport:
+                      timeout: float = 180.0,
+                      cancel_event: threading.Event | None = None) -> ReviewReport:
     root_path = Path(root).resolve()
     if not root_path.is_dir():
         raise ValueError(f"root is not a directory: {root_path}")
     findings: list[Finding] = []
     for path in _iter_sources(root_path):
+        if cancel_event is not None and cancel_event.is_set():
+            findings.append(Finding("info", "cancelled", ".", 1, "审查被用户取消"))
+            break
         relative = _relative(path, root_path)
         if path.suffix == ".py":
             findings.extend(_check_python(path, relative))
         else:
             findings.extend(_check_java(path, relative))
+    if cancel_event is not None and cancel_event.is_set():
+        return ReviewReport(root=str(root_path),
+                            generated_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+                            findings=findings, tests=[],
+                            changed_files=_changed_files(root_path))
     try:
         diff_check = _git(root_path, "diff", "--check")
         cached_check = _git(root_path, "diff", "--cached", "--check")
@@ -322,7 +367,7 @@ def review_repository(root: str | Path = ".", *, run_tests: bool = True,
                                         f"git diff --check ({label}) 失败：{output.strip()[:1200]}"))
     except (OSError, subprocess.SubprocessError):
         pass
-    tests = _run_tests(root_path, timeout) if run_tests else []
+    tests = _run_tests(root_path, timeout, cancel_event) if run_tests else []
     return ReviewReport(root=str(root_path),
                         generated_at=datetime.now().astimezone().isoformat(timespec="seconds"),
                         findings=findings, tests=tests,

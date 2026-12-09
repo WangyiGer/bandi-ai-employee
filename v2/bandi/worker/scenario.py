@@ -19,7 +19,10 @@ def default_scenario(dispatch: Dispatch) -> dict[str, Any]:
          "args": {"path": f"var/v2/work/{dispatch.dispatch_id}.md"}},
     ]
     if any(word in text for word in DANGEROUS_WORDS):
-        steps.append({"type": "tool", "tool": "fs.delete", "args": {"path": "var/v2/tmp/old.log"}})
+        temp_path = f"var/v2/tmp/{dispatch.dispatch_id}.log"
+        steps.append({"type": "tool", "tool": "fs.write",
+                      "args": {"path": temp_path, "content": "disposable scheduler probe\n"}})
+        steps.append({"type": "tool", "tool": "fs.delete", "args": {"path": temp_path}})
     steps.append({"type": "turn_end", "reason": {"kind": "completed"}})
     return {"name": dispatch.dispatch_id, "steps": steps}
 

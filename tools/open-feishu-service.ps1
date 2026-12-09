@@ -120,6 +120,18 @@ if ($existing) {
     exit 0
 }
 
+$tokenFile = Join-Path $root 'var\autostart\m1-token.txt'
+if (-not $env:BANDI_M1_TOKEN -and (Test-Path -LiteralPath $tokenFile)) {
+    $env:BANDI_M1_TOKEN = (Get-Content -LiteralPath $tokenFile -Raw).Trim()
+}
+
+if (-not $env:BANDI_M1_TOKEN) {
+    if (Test-Health $m1Health) {
+        throw "M1 is already running but BANDI_M1_TOKEN is not set; set the same token used by M1 and retry."
+    }
+    $env:BANDI_M1_TOKEN = [guid]::NewGuid().ToString('N')
+}
+
 if ($CheckOnly) {
     $python = Find-LarkPython
     if (-not $python) {
@@ -131,7 +143,10 @@ if ($CheckOnly) {
 }
 
 if (-not (Test-Health $m1Health)) {
-    $jar = Join-Path $root 'var\releases\v1.0.0-rc.4\m1.jar'
+    $jar = Join-Path $root 'var\releases\v1.0.0-rc.5\m1.jar'
+    if (-not (Test-Path -LiteralPath $jar)) {
+        $jar = Join-Path $root 'var\releases\v1.0.0-rc.4\m1.jar'
+    }
     if (-not (Test-Path -LiteralPath $jar)) {
         $jar = Join-Path $root 'var\releases\v1.0.0-rc.3\m1.jar'
     }

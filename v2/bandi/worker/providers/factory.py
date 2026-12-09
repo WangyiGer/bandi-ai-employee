@@ -30,11 +30,18 @@ def build_provider(provider: str, *, model: str, base_url: str, timeout: float,
                else os.environ.get(api_key_env, "")).strip()
         if not key:
             raise ProviderError(f"{api_key_env} is not configured")
+        try:
+            input_cost = int(os.environ.get("BANDI_MODEL_INPUT_COST_PER_1K_MICRO_USD", "0"))
+            output_cost = int(os.environ.get("BANDI_MODEL_OUTPUT_COST_PER_1K_MICRO_USD", "0"))
+        except ValueError as exc:
+            raise ProviderError("model cost config must be an integer") from exc
         return DeepSeekProvider(
             api_key=key,
             base_url=base_url or None,
             model=model or "deepseek-chat",
             timeout=timeout,
+            input_cost_per_1k_micro_usd=max(0, input_cost),
+            output_cost_per_1k_micro_usd=max(0, output_cost),
         )
     raise ValueError(f"unsupported provider: {provider}")
 

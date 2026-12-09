@@ -7,8 +7,8 @@
   <groupId>com.bandi</groupId>
   <artifactId>m1</artifactId>
   <version>0.5.0</version>
-  <name>bandi-m1-control-plane</name>
-  <description>班底 AI 员工经营系统 M1 控制面：9 态 run、预算账本、副作用账本、PEP、审计链</description>
+  <name>xiaochouwu-m1-control-plane</name>
+  <description>小臭屋 AI 员工经营系统 M1 控制面：9 态 run、预算账本、副作用账本、PEP、审计链</description>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>

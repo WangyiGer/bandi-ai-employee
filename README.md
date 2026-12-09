@@ -1,4 +1,4 @@
-﻿# 班底 · AI 员工经营系统（代码级还原）
+# 小臭屋 · AI 员工经营系统（代码级还原）
 
 这是对《秦莉杭-班底AI员工经营系统-项目表述》的一套**可运行、可对拍、可验收**的还原实现。目标不是做界面 demo，而是把文档里的经营系统落到可执行的控制面、编排层、账本和门禁上。
 
@@ -61,6 +61,7 @@ python -m pytest -q
 ### 3.3 启动 M1
 
 ```powershell
+$env:BANDI_M1_TOKEN = "<set-in-environment>"
 java -jar .\m1\target\m1.jar `
   --port 18080 `
   --data .\var\m1 `
@@ -69,7 +70,7 @@ java -jar .\m1\target\m1.jar `
 
 M1 只监听 `127.0.0.1`。默认 `GET /runs` 返回 `404 not_wired`，这是刻意的：不提供会骗人的空列表，调用方必须退回“队列 + 单个 GET /runs/{id}”。
 
-可选本地鉴权：启动前设置 `BANDI_M1_TOKEN`，M1 会要求除 `GET /health` 外的接口带 `Authorization: Bearer <token>`；V2 读取同一变量自动附加。不设置则维持默认的本机无鉴权模式。
+**鉴权是强制项**：M1 启动时要求 `BANDI_M1_TOKEN` 非空，否则拒绝启动；除 `GET /health` 外的接口都要求 `Authorization: Bearer <token>`。V2 从同一环境变量读取并自动附加。本地 Web 使用 `--m1-mode http` 或 `feishu.service` 启动时也要求同一变量。
 
 ### 3.4 两级验收
 
@@ -112,9 +113,9 @@ DeepSeek 变量：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、
 
 ### 3.7.1 飞书文本 Agent 与危险审批
 
-普通文本默认走只读 Agent，`派单:` / `执行:` 仍走原确定性调度。需要提升权限时，只对当前一条消息使用显式前缀：
+普通文本默认走只读 Agent，`派单:` / `执行:` 默认仍走确定性调度；显式设置 `FEISHU_AGENT_PROVIDER` 并设置 `BANDI_SCHEDULER_AGENT=1` 后，派单调度会改用真实 `AgentWorker`（模型循环 + M1 工具回执 + 审批挂起/恢复）。需要提升权限时，只对当前一条消息使用显式前缀：
 
-- `权限:写 <任务>`：开放 `fs.write/shell.test/http.get`，写权限按任务授权。
+- `权限:写 <任务>`：开放 `fs.write/shell.test/http.get`；`shell.test` 默认关闭，只有显式设置 `BANDI_ALLOW_UNSANDBOXED_TESTS=1` 的受信主机才可运行，`http.get` 还需要非空 `BANDI_HTTP_ALLOW` 域名白名单。
 - `权限:危险 <任务>`：开放危险工具，每次危险调用都由 M1 审批。
 - `权限:写+危险 <任务>`：同时开放写和危险能力；危险权限本身不隐含写权限。
 
@@ -137,7 +138,7 @@ $env:PYTHONPATH = "E:\Ai员工\v2"
 python -m bandi.local_agent --task "读取 README.md，用一句话说明这个项目是什么。只读，不要修改任何文件。"
 ```
 
-默认只读（`fs.read/fs.list/git.status`）。需要改文件或跑测试时显式加 `--write`；危险工具仍要求 M1 审批。当前本机验证模型为 `qwen3:4b`，支持 OpenAI 兼容 tools 协议。
+默认只读（`fs.read/fs.list/git.status`）。需要改文件或跑测试时显式加 `--write`；`shell.test` 仍受 `BANDI_ALLOW_UNSANDBOXED_TESTS=1` 门控，危险工具仍要求 M1 审批。当前本机验证模型为 `qwen3:4b`，支持 OpenAI 兼容 tools 协议。
 
 常用参数：`--model qwen3:4b`、`--base-url http://127.0.0.1:11434/v1`、`--m1-mode stub|http`、`--max-turns 6`。
 
@@ -178,13 +179,13 @@ python -m bandi.local_web --port 18888 --m1-mode http `
   --base-url https://token.sensenova.cn/v1 --model sensenova-6.8-flash-lite
 ```
 
-浏览器打开 `http://127.0.0.1:18888`。页面可以：
+浏览器打开 `http://127.0.0.1:18888`。推荐用 `.\tools\open-local-web.ps1` 启动：它会记录自己启动的 M1 PID，并给 Web 传 `--exit-on-idle 90`；页面每 15 秒发一次 `/api/session/ping`，关闭标签页时还会发 `pagehide` 离开信号，约 5 秒后 Web 自动退出并一并停掉本次启动的 M1；退出时最多等 3 秒让任务收尾，然后强制结束进程释放内存。如果浏览器没有发出离开信号，则 90 秒心跳超时兜底。直接运行 `python -m bandi.local_web` 默认不自动退出，可显式加 `--exit-on-idle 90`；通过 `install-autostart.ps1` 注册的后台常驻服务不受页面关闭影响。
 
 - 输入自然语言任务并提交；
-- 任务模式支持“执行任务 / 代码审查 / 自开发”：审查走确定性规则 + 测试，自开发走隔离 worktree，结果页分别展示审查报告或补丁信息；
+- 任务模式支持“执行任务 / 代码审查 / 自开发”：审查默认只读且不跑测试，先给确定性问题清单；自开发走隔离 worktree，结果页分别展示审查报告或补丁信息；
 - 看任务状态、工具调用、模型用量和最终结果；
 - 任务历史写入 `var/local_web/tasks.db`，服务重启后仍能查看；
-- 默认只读，勾选“允许写文件 / 跑测试”后才开放 `fs.write/shell.test/http.get`；
+- 默认只读，勾选“允许写文件 / 跑测试”后才开放 `fs.write/shell.test/http.get`；`shell.test` 还需受信主机显式设置 `BANDI_ALLOW_UNSANDBOXED_TESTS=1`；
 - 危险工具默认关闭；勾选“危险工具（需审批）”后，详情页会出现“通过/拒绝”，通过后从 `AgentLoop` 挂起点继续执行。
 - 危险任务自动使用 M1 tier 2；M1 侧审批记录落 `var/m1/m1.db`，Web/M1 都重启后仍能审批。
 - 任务刚创建就把 `run_id` 写入 SQLite；Web 启动时会核对 M1：`waiting_approval` 保留，终态同步，`running/created` 用 `finish(failed)` 收尾，有未回执 attempt 的落 `outcome_unknown`，不会自动重试。
@@ -198,7 +199,7 @@ python -m bandi.local_web --port 18888 --m1-mode http `
 
 ### 3.10 自查与自开发（隔离 worktree）
 
-Bandi 可以审查自己的仓库，也可以在隔离副本里改代码、跑测试、产出补丁：
+小臭屋可以审查自己的仓库，也可以在隔离副本里改代码、跑测试、产出补丁：
 
 ```powershell
 cd E:\Ai员工
@@ -216,7 +217,7 @@ python -m bandi.selfdev develop `
 
 安全边界：
 
-- 只开放 `fs.read/fs.list/fs.write/shell.test/git.status`，不开放删除、`shell.exec`、发邮件、删库；
+- 只开放 `fs.read/fs.list/fs.write/git.status`；`shell.test` 受 `BANDI_ALLOW_UNSANDBOXED_TESTS=1` 门控，不开放删除、`shell.exec`、发邮件、删库；
 - Agent 只在 `git worktree` 临时副本里写，主工作区不变；
 - 不自动 commit / merge / apply；补丁落在 `var/selfdev/runs/<task_id>/changes.patch`，由人审阅后 `git apply`；
 - 审查器按固定规则查语法、裸 `except`、`shell=True`、硬编码密钥、绕过 M1 入口、`TODO/FIXME`、diff 空白错误，并可选跑 pytest/Maven；
@@ -278,7 +279,7 @@ python -m bandi.selfdev develop `
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 89 tests, 0 failures, 0 errors |
-| Python pytest | 309 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试） |
+| Python pytest | 329 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |

@@ -9,7 +9,8 @@ def make_executor(tmp_path: Path, **kwargs):
     (tmp_path / "allowed").mkdir()
     (tmp_path / "denied").mkdir()
     (tmp_path / "allowed" / "a.txt").write_text("hello", encoding="utf-8")
-    return ToolExecutor(tmp_path, allow=["allowed", "denied"], deny=["denied"], **kwargs)
+    return ToolExecutor(tmp_path, allow=["allowed", "denied"], deny=["denied"],
+                        allow_unsafe_tests=True, **kwargs)
 
 
 def test_fs_read_and_list(tmp_path):
@@ -41,6 +42,13 @@ def test_fs_read_paginates_large_file(tmp_path):
     assert last.ok
     assert "truncated" not in last.metadata
     assert first.output + second.output + last.output == content
+
+
+def test_shell_test_is_disabled_without_explicit_opt_in(tmp_path):
+    executor = ToolExecutor(tmp_path, allow=["allowed"])
+    result = executor.execute("shell.test", {"command": "python -m pytest --version"})
+    assert not result.ok
+    assert "disabled" in result.error
 
 
 def test_fs_write(tmp_path):
@@ -75,10 +83,18 @@ def test_fs_delete_requires_approval(tmp_path):
 
 
 def test_shell_test_allowed_and_output(tmp_path):
+    import sys
+    executor = make_executor(tmp_path)
+    result = executor.execute("shell.test", {"command": [sys.executable, "-m", "pytest", "--version"]})
+    assert result.ok
+    assert "pytest" in result.output.lower()
+
+
+def test_shell_test_rejects_python_eval(tmp_path):
     executor = make_executor(tmp_path)
     result = executor.execute("shell.test", {"command": ["python", "-c", "print(42)"]})
-    assert result.ok
-    assert "42" in result.output
+    assert not result.ok
+    assert "python -m pytest" in result.error
 
 
 def test_shell_metacharacters_blocked(tmp_path):

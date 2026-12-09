@@ -6,6 +6,7 @@ import time
 import pytest
 
 import bandi.local_agent as local_agent
+from bandi import config
 from bandi.local_agent import _capability_tier
 from bandi.local_web import LocalTaskService
 from bandi.m1client import StubM1Client
@@ -48,6 +49,12 @@ class OkClient:
         return {"run_id": run_id, "status": outcome}
 
 
+class ChargeClient(OkClient):
+    def finish_run(self, run_id, key, outcome, charge, attempts):
+        self.finished = (run_id, outcome, charge)
+        return {"run_id": run_id, "status": outcome, "spent_micro_usd": charge}
+
+
 def test_capability_tier_tracks_permissions():
     assert _capability_tier(write=False, dangerous=False) == 0
     assert _capability_tier(write=True, dangerous=False) == 1
@@ -70,6 +77,19 @@ def test_run_task_passes_cancel_event_and_does_not_finish(monkeypatch):
     assert seen["cancel_event"] is event
     assert output["status"] == "cancelled"
     assert client.finished is None
+
+
+def test_run_task_charges_reported_usage_up_to_budget(monkeypatch):
+    def completed(**kwargs):
+        return AgentRunResult("completed", "succeeded", True,
+                              usage=Usage(cost_micro_usd=12_000), final_content="ok")
+
+    monkeypatch.setattr(local_agent, "OllamaProvider", lambda **kwargs: object())
+    monkeypatch.setattr(local_agent, "run_agent_task", completed)
+    client = ChargeClient()
+    output = local_agent.run_task(task="读 README", client=client, budget=10_000)
+    assert output["charged_micro_usd"] == 10_000
+    assert client.finished == ("run-ok", "succeeded", 10_000)
 
 
 def test_run_task_closes_created_run_when_start_fails(monkeypatch):
@@ -183,3 +203,9 @@ def test_agent_loop_second_dangerous_call_requires_new_approval(monkeypatch, tmp
         assert len(executor.calls) == 1
     finally:
         service.close()
+
+
+def test_executor_honors_http_allow(monkeypatch):
+    monkeypatch.setattr(config, "HTTP_ALLOW", ("example.com",))
+    executor = local_agent._executor()
+    assert executor.http_allow == {"example.com"}

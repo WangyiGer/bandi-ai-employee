@@ -10,7 +10,7 @@ from .contract import ContractError, load_contract, verify_freeze
 
 
 def validate(*, require_feishu: bool = False, require_model: bool = False,
-             check_contract: bool = True) -> dict:
+             require_m1_token: bool = False, check_contract: bool = True) -> dict:
     errors: list[str] = []
     checks: list[dict] = []
 
@@ -54,5 +54,17 @@ def validate(*, require_feishu: bool = False, require_model: bool = False,
         checks.append({"name": "deepseek_key", "ok": ok})
         if not ok:
             errors.append("DEEPSEEK_API_KEY is not configured")
+
+    if require_m1_token:
+        ok = bool(config.M1_TOKEN)
+        checks.append({"name": "m1_token", "ok": ok})
+        if not ok:
+            errors.append("BANDI_M1_TOKEN is required when M1 HTTP is used")
+
+    if os.environ.get("BANDI_SCHEDULER_AGENT", "").strip().lower() in ("1", "true", "yes"):
+        provider = os.environ.get("FEISHU_AGENT_PROVIDER", "").strip()
+        checks.append({"name": "scheduler_agent", "ok": bool(provider)})
+        if not provider:
+            errors.append("BANDI_SCHEDULER_AGENT=1 requires FEISHU_AGENT_PROVIDER")
 
     return {"ok": not errors, "errors": errors, "checks": checks}

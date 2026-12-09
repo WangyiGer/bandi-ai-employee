@@ -21,6 +21,15 @@ from typing import Any
 DANGEROUS = {"fs.delete", "shell.exec", "mail.send", "db.drop"}
 DEFAULT_COMMANDS = {"python", "python.exe", "python3", "mvn", "mvn.cmd", "git", "pytest"}
 
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Return None so urllib surfaces the 3xx instead of following it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {"type": "function", "function": {"name": "fs.read", "description": "读取文本文件；支持 offset/limit 分页，单次最多 2000 字节",
      "parameters": {"type": "object", "properties": {
@@ -75,7 +84,7 @@ class ToolExecutor:
     def __init__(self, root: str | Path, *, allow: list[str] | None = None,
                  deny: list[str] | None = None, http_allow: list[str] | None = None,
                  command_allow: set[str] | None = None, timeout: float = 30.0,
-                 max_output: int = 100_000):
+                 max_output: int = 100_000, allow_unsafe_tests: bool = False):
         self.root = Path(root).resolve()
         self.allow = [self._normalize_prefix(item) for item in (allow or []) if item]
         self.deny = [self._normalize_prefix(item) for item in (deny or []) if item]
@@ -83,6 +92,10 @@ class ToolExecutor:
         self.command_allow = command_allow or DEFAULT_COMMANDS
         self.timeout = timeout
         self.max_output = max_output
+        self.allow_unsafe_tests = (
+            allow_unsafe_tests
+            or os.environ.get("BANDI_ALLOW_UNSANDBOXED_TESTS") == "1"
+        )
 
     @staticmethod
     def _normalize_prefix(value: str) -> str:
@@ -110,6 +123,10 @@ class ToolExecutor:
                 approval_id: str | None = None) -> ToolResult:
         args = args or {}
         try:
+            if tool == "shell.test" and not self.allow_unsafe_tests:
+                return ToolResult(tool, False,
+                                  error="shell.test is disabled: a worktree is not a process sandbox; "
+                                        "set BANDI_ALLOW_UNSANDBOXED_TESTS=1 only on a trusted host")
             self._check_approval(tool, approval_id)
             handler = getattr(self, f"_tool_{tool.replace('.', '_')}", None)
             if handler is None:
@@ -126,19 +143,21 @@ class ToolExecutor:
         path = self._safe_path(str(args.get("path") or ""))
         if not path.is_file():
             return ToolResult("fs.read", False, error="not a file")
-        raw = path.read_bytes()
+        total = path.stat().st_size
         offset = max(0, int(args.get("offset") or 0))
         limit = int(args.get("limit") or 2000)
         limit = max(1, min(limit, 2000, self.max_output))
-        if offset > len(raw):
+        if offset > total:
             return ToolResult("fs.read", False, error="offset beyond file size",
-                              metadata={"total_bytes": len(raw), "offset": offset})
-        chunk = raw[offset:offset + limit]
+                              metadata={"total_bytes": total, "offset": offset})
+        with path.open("rb") as handle:
+            handle.seek(offset)
+            chunk = handle.read(limit)
         text = chunk.decode("utf-8", "replace")
-        metadata: dict[str, Any] = {"bytes": len(chunk), "total_bytes": len(raw),
+        metadata: dict[str, Any] = {"bytes": len(chunk), "total_bytes": total,
                                     "offset": offset}
         next_offset = offset + len(chunk)
-        if next_offset < len(raw):
+        if next_offset < total:
             metadata["truncated"] = True
             metadata["next_offset"] = next_offset
         return ToolResult("fs.read", True, output=text, metadata=metadata)
@@ -172,6 +191,36 @@ class ToolExecutor:
 
     # ---------- shell ----------
 
+    def _validate_test_command(self, parts: list[str]) -> None:
+        """Keep shell.test to test-shaped commands.
+
+        shell.exec remains the explicitly approved arbitrary-command path. A
+        worktree only isolates files; allowing `python -c` or `git clean` here
+        would quietly restore full host access to a write-capable agent.
+        """
+        executable = Path(parts[0]).name.lower()
+        rest = parts[1:]
+        if executable in {"python", "python.exe", "python3", "python3.exe"}:
+            if rest[:2] != ["-m", "pytest"]:
+                raise ValueError("shell.test only allows 'python -m pytest ...'")
+            return
+        if executable in {"pytest", "pytest.exe"}:
+            return
+        if executable in {"mvn", "mvn.cmd"}:
+            if "test" not in rest:
+                raise ValueError("shell.test only allows 'mvn ... test ...'")
+            if any(item.startswith("-D") or item.startswith("-P") for item in rest):
+                raise ValueError("shell.test does not allow maven -D/-P arguments")
+            return
+        if executable == "git":
+            allowed = {"status", "diff", "log", "show", "rev-parse"}
+            if not rest or rest[0] not in allowed:
+                raise ValueError("shell.test only allows read-only git subcommands")
+            if any(item.startswith("-c") or item.startswith("--exec-path") for item in rest):
+                raise ValueError("shell.test does not allow git -c/--exec-path")
+            return
+        raise ValueError(f"shell.test is not allowed for: {executable}")
+
     def _parse_command(self, value: Any) -> list[str]:
         if isinstance(value, list):
             parts = [str(item) for item in value]
@@ -189,6 +238,8 @@ class ToolExecutor:
 
     def _run_command(self, args: dict[str, Any], tool: str) -> ToolResult:
         parts = self._parse_command(args.get("command"))
+        if tool == "shell.test":
+            self._validate_test_command(parts)
         safe_env = {key: value for key, value in os.environ.items()
                     if not any(word in key.upper() for word in ("KEY", "SECRET", "TOKEN", "PASSWORD"))}
         try:
@@ -225,7 +276,11 @@ class ToolExecutor:
             return ToolResult("http.get", False, error="private host is blocked")
         try:
             request = urllib.request.Request(url, headers={"User-Agent": "bandi-worker/1.0"})
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            # Never follow a redirect implicitly: a public allowlisted host
+            # could otherwise bounce the request to localhost or another host
+            # that was never checked by the allowlist/private-address guard.
+            opener = urllib.request.build_opener(_NoRedirectHandler)
+            with opener.open(request, timeout=self.timeout) as response:
                 data = response.read(self.max_output)
                 status = getattr(response, "status", 0)
         except urllib.error.HTTPError as exc:

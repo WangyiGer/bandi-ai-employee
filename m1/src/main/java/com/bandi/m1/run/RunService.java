@@ -237,16 +237,21 @@ public final class RunService {
             if ("running".equals(run.status()) && SideEffectService.hasIssued(connection, runId)) {
                 // 已经发出的工具可能产生副作用，不能伪装成干净取消。
                 transition(connection, run, "outcome_unknown");
+                // The reserved amount is not a known charge. Release it so a
+                // terminal run cannot keep budget frozen forever; the ledger
+                // still records that the cost is unknown.
+                long released = BudgetService.release(connection, run, key);
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("reason", "unacked_attempts");
                 payload.put("from_status", "running");
                 payload.put("requested_status", "cancelled");
+                payload.put("released_micro_usd", released);
                 AuditChain.append(connection, runId, "outcome_unknown", payload);
                 Map<String, Object> response = new LinkedHashMap<>();
                 response.put("run_id", runId);
                 response.put("status", "outcome_unknown");
                 response.put("reason", "unacked_attempts");
-                response.put("released_micro_usd", 0L);
+                response.put("released_micro_usd", released);
                 IdempotencyStore.put(connection, scope, key, response);
                 return response;
             }

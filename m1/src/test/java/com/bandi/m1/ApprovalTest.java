@@ -204,13 +204,19 @@ class ApprovalTest {
         retry.put("args", Map.of("path", "old.log"));
         retry.put("approval_id", approvalId);
         Map<String, Object> first = tools.request(runId, retry);
-        Map<String, Object> second = tools.request(runId, retry);
         assertEquals("allowed", first.get("decision"));
-        assertEquals(first.get("attempt_no"), second.get("attempt_no"));
+
+        ApiException replay = assertThrows(ApiException.class, () -> tools.request(runId, retry));
+        assertEquals(409, replay.status());
+        assertEquals("approval_already_issued", replay.code());
 
         Map<String, Object> ack = new LinkedHashMap<>();
         ack.put("receipt", Map.of("deleted", 1));
         tools.ack(runId, ((Number) first.get("attempt_no")).intValue(), ack);
+
+        ApiException afterAck = assertThrows(ApiException.class, () -> tools.request(runId, retry));
+        assertEquals(409, afterAck.status());
+        assertEquals("approval_already_issued", afterAck.code());
 
         Map<String, Object> finish = new LinkedHashMap<>();
         finish.put("idempotency_key", "finish-approval-0001");

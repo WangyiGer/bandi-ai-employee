@@ -24,6 +24,10 @@ public final class Main {
         Path contractRoot = Path.of(options.getOrDefault("contracts",
                 System.getenv().getOrDefault("BANDI_M1_CONTRACTS", defaultContractRoot())));
         String bearerToken = System.getenv().getOrDefault("BANDI_M1_TOKEN", "").trim();
+        if (bearerToken.isBlank()) {
+            throw new IllegalStateException(
+                    "BANDI_M1_TOKEN is required; refusing to expose an unauthenticated control plane");
+        }
 
         Contracts contracts = Contracts.load(contractRoot);
         Db db = new Db(data.resolve("m1.db"));

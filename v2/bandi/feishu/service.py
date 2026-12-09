@@ -1,7 +1,7 @@
 """生产进程入口（v1）：飞书长连接 + 调度循环 + M1 HTTP。
 
-当前 worker 仍使用确定性 scenario；真实 DeepSeek worker 通过 `worker.runner`
-以库方式接入，调度器尚未切换，需在 M3 完成审批恢复后再启用。
+当前 worker 使用确定性 scenario，但工具副作用由真实 ToolExecutor 执行；
+真实模型 worker 通过 `worker.runner` 以库方式接入，调度器可在后续替换。
 """
 
 from __future__ import annotations
@@ -25,8 +25,11 @@ from ..scheduler.scheduler import PendingStore, Scheduler
 from ..startup import validate
 from ..worker.providers.base import ProviderError
 from ..worker.providers.factory import build_provider
+from ..worker.agent_worker import AgentWorker
+from ..worker.tools.executor import ToolExecutor
 from .dedup import EventDedup
 from .gateway import FeishuGateway
+from .instance_lock import AlreadyRunning, InstanceLock
 from .outbox import CardOutbox, DeadletterStore
 from .transport import LarkTransport
 
@@ -59,33 +62,56 @@ def build_service():
     deadletter = DeadletterStore(config.OUTBOX_DB)
     outbox = CardOutbox(transport, deadletter)
     pending = PendingStore(config.SCHEDULER_DB)
-    scheduler = Scheduler(queue, client, GovernanceGate(store), outbox, store,
-                          pool_size=config.POOL_SIZE, pending_store=pending,
-                          run_agent=True)
-    gateway = FeishuGateway(queue, GovernanceGate(store), dedup, outbox,
-                            client=client, scheduler=scheduler)
+    scheduler_executor = ToolExecutor(
+        config.ROOT,
+        allow=["README.md", "var/v2"],
+        deny=[".git"],
+        command_allow=set(),
+        timeout=30,
+    )
     agent_provider_name = os.environ.get("FEISHU_AGENT_PROVIDER", "").strip()
-    agent_service = None
+    agent_model = os.environ.get("FEISHU_AGENT_MODEL", "deepseek-chat")
+    agent_base_url = os.environ.get("FEISHU_AGENT_BASE_URL", "https://api.deepseek.com")
+    agent_key_env = os.environ.get("FEISHU_AGENT_API_KEY_ENV", "OPENAI_API_KEY")
+    agent_timeout = float(os.environ.get("FEISHU_AGENT_TIMEOUT", "180"))
+    agent_max_turns = int(os.environ.get("FEISHU_AGENT_MAX_TURNS", "12"))
+    agent_provider = None
+    scheduler_agent = None
     if agent_provider_name:
-        agent_model = os.environ.get("FEISHU_AGENT_MODEL", "deepseek-chat")
-        agent_base_url = os.environ.get("FEISHU_AGENT_BASE_URL", "https://api.deepseek.com")
-        agent_key_env = os.environ.get("FEISHU_AGENT_API_KEY_ENV", "OPENAI_API_KEY")
-        agent_timeout = float(os.environ.get("FEISHU_AGENT_TIMEOUT", "180"))
-        agent_max_turns = int(os.environ.get("FEISHU_AGENT_MAX_TURNS", "12"))
-        provider = build_provider(
+        agent_provider = build_provider(
             agent_provider_name, model=agent_model, base_url=agent_base_url,
             timeout=agent_timeout, api_key_env=agent_key_env,
         )
+        if os.environ.get("BANDI_SCHEDULER_AGENT", "").strip().lower() in ("1", "true", "yes"):
+            scheduler_provider = build_provider(
+                agent_provider_name, model=agent_model, base_url=agent_base_url,
+                timeout=agent_timeout, api_key_env=agent_key_env,
+            )
+            scheduler_agent = AgentWorker(
+                scheduler_provider, root=config.ROOT, max_turns=agent_max_turns,
+                timeout=agent_timeout,
+            )
+    elif os.environ.get("BANDI_SCHEDULER_AGENT", "").strip().lower() in ("1", "true", "yes"):
+        raise NotWiredError(
+            "BANDI_SCHEDULER_AGENT=1 requires FEISHU_AGENT_PROVIDER and a provider config")
+    scheduler = Scheduler(queue, client, GovernanceGate(store), outbox, store,
+                          pool_size=config.POOL_SIZE, pending_store=pending,
+                          run_agent=True, executor=scheduler_executor,
+                          agent_worker=scheduler_agent)
+    gateway = FeishuGateway(queue, GovernanceGate(store), dedup, outbox,
+                            client=client, scheduler=scheduler)
+    agent_service = None
+    if agent_provider is not None:
         agent_service = LocalTaskService(
             model=agent_model, base_url=agent_base_url, m1_mode="http",
             max_turns=agent_max_turns, max_workers=config.POOL_SIZE,
-            db_path=config.FEISHU_AGENT_DB, client=client, provider=provider,
+            db_path=config.FEISHU_AGENT_DB, client=client, provider=agent_provider,
             provider_name=agent_provider_name,
         )
         gateway.enable_agent(agent_service=agent_service,
                              operator_allowlist=config.feishu_operator_allowlist())
-        logger.info("feishu agent mode enabled: provider=%s model=%s",
-                    agent_provider_name, agent_model)
+        logger.info("feishu agent mode enabled: provider=%s model=%s scheduler_agent=%s",
+                    agent_provider_name, agent_model, scheduler_agent is not None)
     return client, store, queue, dedup, outbox, pending, scheduler, gateway, agent_service
 
 
@@ -95,7 +121,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tick-interval", type=float, default=1.0)
     args = parser.parse_args(argv)
 
-    result = validate(require_feishu=True, require_model=False)
+    result = validate(require_feishu=True, require_model=False,
+                      require_m1_token=True)
     if not result["ok"]:
         for error in result["errors"]:
             logger.error("config: %s", error)
@@ -103,6 +130,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         print("config ok")
         return 0
+
+    instance_lock = InstanceLock(config.ROOT / "var" / "feishu-service.lock")
+    try:
+        instance_lock.acquire()
+    except AlreadyRunning:
+        logger.error("another feishu service is already running: %s", instance_lock.path)
+        return 3
 
     client = None
     store = queue = pending = scheduler = outbox = agent_service = None
@@ -153,13 +187,14 @@ def main(argv: list[str] | None = None) -> int:
         if heartbeat_thread is not None:
             heartbeat_thread.join(timeout=2)
         if scheduler is not None:
-            scheduler.pending.close()
+            scheduler.close(wait=False)
         if agent_service is not None:
             agent_service.close()
         if store is not None:
             store.close()
         if outbox is not None:
             outbox.store.close()
+        instance_lock.release()
 
 
 if __name__ == "__main__":

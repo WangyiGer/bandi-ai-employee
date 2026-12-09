@@ -28,7 +28,7 @@ from .workspace import capture_changes, create_worktree, remove_worktree
 SELFDEV_TOOLS = {"fs.read", "fs.list", "fs.write", "shell.test", "git.status"}
 SELFDEV_HYDRATE = ("tools/apache-maven-3.9.9",)
 
-SELFDEV_SYSTEM_PROMPT = """你是班底（Bandi）的自开发工程师，在隔离的 git worktree 中工作。
+SELFDEV_SYSTEM_PROMPT = """你是小臭屋的自开发工程师，在隔离的 git worktree 中工作。
 你的任务不是“给建议”，而是做出最小、可测试、可审查的代码改动。
 
 硬性规则：
@@ -269,7 +269,11 @@ def run_selfdev(*, requirement: str, root: str | Path = config.ROOT,
                     # create 成功但 start 失败时，先以 reserve=0 进入 running，再失败收尾。
                     client.start_run(run_id, f"recover-start-{run_id}", reserve_micro_usd=0)
                 client.finish_run(
-                    run_id, f"finish-{run_id}", final_outcome, 0,
+                    run_id, f"finish-{run_id}", final_outcome,
+                    min(
+                        max(0, int(getattr(getattr(result, "usage", None), "cost_micro_usd", 0) or 0)),
+                        max(0, int(budget_micro_usd)),
+                    ),
                     list(getattr(result, "attempts", []) or []) if result else [],
                 )
             except Exception as exc:  # noqa: BLE001 - 收尾失败要落到结果，不能冒充成功

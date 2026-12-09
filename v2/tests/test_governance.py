@@ -96,6 +96,18 @@ def test_grant_unlocks_once(tmp_path):
     assert second.need_card is True
 
 
+def test_grant_does_not_reset_consumed_permission(tmp_path):
+    store, gate = make_gate(tmp_path)
+    store.add_intercept_word("删", scope="item", action="ask")
+    dispatch = from_text("删掉旧日志")
+    store.grant(dispatch.dispatch_id)
+    assert gate.can_start_run(dispatch).allowed is True
+    store.grant(dispatch.dispatch_id)
+    second = gate.can_start_run(dispatch)
+    assert second.allowed is False
+    assert second.need_card is True
+
+
 def test_mode_ask_needs_card_until_grant(tmp_path):
     store, gate = make_gate(tmp_path)
     store.set_switch(mode="ask")
