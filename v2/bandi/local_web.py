@@ -28,6 +28,7 @@ from . import config
 from .errors import ConflictError, M1InteractionError, TaskStateError
 from .local_agent import resume_task, run_task
 from .m1client import make_client
+from .trace import read_trace
 from .progress import build_progress
 from .selfdev.agent import run_selfdev
 from .selfdev.review import review_repository
@@ -883,6 +884,17 @@ class Handler(BaseHTTPRequestHandler):
             except KeyError:
                 return self._json(404, {"error": "task_not_found"})
             return self._json(200, _patch_preview(task))
+        if path.startswith("/api/tasks/") and path.endswith("/trace"):
+            task_id = path.split("/")[3]
+            try:
+                task = self.service.get(task_id)
+            except KeyError:
+                return self._json(404, {"error": "task_not_found"})
+            run_id = task.get("run_id")
+            if not run_id:
+                return self._json(404, {"error": "run_not_started"})
+            events = read_trace(run_id)
+            return self._json(200, {"run_id": run_id, "count": len(events), "events": events})
         if path.startswith("/api/tasks/"):
             task_id = path.rsplit("/", 1)[-1]
             try:

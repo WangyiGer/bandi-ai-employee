@@ -14,6 +14,7 @@ from bandi import config
 from bandi import local_web
 from bandi.local_web import LocalTaskService, TaskStore, make_server
 from bandi.errors import ConflictError, TaskStateError
+from bandi.trace import TraceRecorder
 
 
 def fake_runner(**kwargs):
@@ -1303,6 +1304,34 @@ def test_http_halt_and_resume_gate_submission(tmp_path):
         status, payload = post("/api/tasks", {"task": "after resume"})
         assert status == 202
         wait_done(service, payload["id"])
+    finally:
+        server.shutdown()
+        server.server_close()
+        service.close()
+
+
+def test_http_task_trace_returns_recorded_spans(tmp_path, monkeypatch):
+    trace_dir = tmp_path / "traces"
+    monkeypatch.setenv("BANDI_TRACE_DIR", str(trace_dir))
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
+    record = service.submit("看 trace")
+    wait_done(service, record["id"])
+    recorder = TraceRecorder("run-fake", directory=trace_dir)
+    with recorder.span("invoke_agent", "invoke_agent") as root:
+        with recorder.span("chat", "chat", parent_span_id=root["span_id"]) as span:
+            span["gen_ai.usage.input_tokens"] = 5
+
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/tasks/{record['id']}/trace", timeout=3) as response:
+            payload = json.loads(response.read())
+        assert payload["run_id"] == "run-fake"
+        assert payload["count"] == 2
+        assert [item["name"] for item in payload["events"]] == ["invoke_agent", "chat"]
     finally:
         server.shutdown()
         server.server_close()

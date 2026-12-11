@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from bandi.worker.loop import AgentConfig, AgentLoop, default_system_prompt
+from bandi.trace import TraceRecorder, read_trace
 from bandi.worker.providers.base import ProviderError, ProviderResponse, ToolCall, Usage
 from bandi.worker.tools.executor import ToolResult
 
@@ -182,6 +183,29 @@ def test_untrusted_metadata_is_forwarded_in_ack():
     )
     loop.run("读网页")
     assert acked and acked[0]["untrusted"] is True
+
+
+def test_loop_emits_agent_chat_and_tool_spans(tmp_path):
+    provider = FakeProvider([
+        response("读文件", [ToolCall("c1", "fs.read", {"path": "a.txt"})]),
+        response("完成"),
+    ])
+    loop = AgentLoop(
+        provider,
+        executor=FakeExecutor(),
+        config=AgentConfig(max_turns=4),
+        trace=TraceRecorder("run-trace-1", model="test-model", directory=tmp_path),
+    )
+    result = loop.run("读 a.txt")
+    assert result.outcome == "succeeded"
+    events = read_trace("run-trace-1", tmp_path)
+    names = [item["name"] for item in events]
+    assert names.count("invoke_agent") == 1
+    assert "chat" in names and "execute_tool" in names
+    root = next(item for item in events if item["name"] == "invoke_agent")
+    assert all(item["parent_span_id"] == root["span_id"]
+               for item in events if item["name"] != "invoke_agent")
+    assert root["duration_ms"] >= 0
 
 
 def test_tool_gate_attempt_no_is_recorded():

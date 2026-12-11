@@ -279,7 +279,7 @@ python -m bandi.selfdev develop `
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 109 tests, 0 failures, 0 errors |
-| Python pytest | 337 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出、备份排除规则、M1 停止权与本地 Web 停机门、审批改参、run 级能力声明与不可信输入外发闸） |
+| Python pytest | 341 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出、备份排除规则、M1 停止权与本地 Web 停机门、审批改参、run 级能力声明、不可信输入外发闸与最小 GenAI trace） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |

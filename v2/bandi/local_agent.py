@@ -15,6 +15,7 @@ import uuid
 
 from . import config
 from .m1client import HttpM1Client, StubM1Client
+from .trace import TraceRecorder
 from .worker.loop import AgentConfig, AgentLoop
 from .worker.providers.base import ProviderError
 from .worker.providers.factory import build_provider
@@ -170,6 +171,7 @@ def resume_task(*, task: str, run_id: str, pending: dict, model: str = "qwen3:4b
             tool_gate=gate,
             tool_ack=gate.ack,
             cancel_event=cancel_event,
+            trace=TraceRecorder(run_id, model=model),
         )
         result = loop.resume(pending, approval_id=pending.get("approval_id"))
         output = _output(client, run_id, result, budget_micro_usd=budget_micro_usd)

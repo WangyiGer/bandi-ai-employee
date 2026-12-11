@@ -131,13 +131,16 @@ class AgentLoop:
     def __init__(self, provider: Provider, *, executor: ToolExecutor | None = None,
                  config: AgentConfig | None = None, tool_gate: ToolGate | None = None,
                  tool_ack: Callable[[str, int, dict[str, Any]], None] | None = None,
-                 cancel_event: threading.Event | None = None):
+                 cancel_event: threading.Event | None = None,
+                 trace: Any | None = None):
         self.provider = provider
         self.executor = executor
         self.config = config or AgentConfig()
         self.tool_gate = tool_gate
         self.tool_ack = tool_ack
         self.cancel_event = cancel_event
+        self.trace = trace
+        self._active_span: str | None = None
 
     def _cancel_requested(self) -> bool:
         return bool(self.cancel_event is not None and self.cancel_event.is_set())
@@ -177,6 +180,17 @@ class AgentLoop:
         }
 
     def run(self, task_text: str, *, boundary: dict[str, Any] | None = None) -> AgentRunResult:
+        if self.trace is None:
+            return self._run(task_text, boundary=boundary)
+        with self.trace.span("invoke_agent", "invoke_agent") as span:
+            previous = self._active_span
+            self._active_span = span["span_id"]
+            try:
+                return self._run(task_text, boundary=boundary)
+            finally:
+                self._active_span = previous
+
+    def _run(self, task_text: str, *, boundary: dict[str, Any] | None = None) -> AgentRunResult:
         system_prompt = self.config.system_prompt or default_system_prompt(boundary)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
@@ -217,6 +231,17 @@ class AgentLoop:
             message["content"] = content[:keep] + "\n[truncated to fit context budget]"
             total = sum(size(item) for item in messages)
 
+    def _chat(self, messages: list[dict[str, Any]],
+              schemas: list[dict[str, Any]]) -> ProviderResponse:
+        if self.trace is None:
+            return self.provider.chat(messages, tools=schemas)
+        with self.trace.span("chat", "chat", parent_span_id=self._active_span) as span:
+            response = self.provider.chat(messages, tools=schemas)
+            span["gen_ai.usage.input_tokens"] = response.usage.prompt_tokens
+            span["gen_ai.usage.output_tokens"] = response.usage.completion_tokens
+            span["gen_ai.usage.cost_micro_usd"] = response.usage.cost_micro_usd
+            return response
+
     def _loop(self, messages: list[dict[str, Any]], *, start_turn: int,
               events: list[dict[str, Any]], attempts: list[dict[str, Any]],
               usage: Usage, schemas: list[dict[str, Any]]) -> AgentRunResult:
@@ -224,7 +249,7 @@ class AgentLoop:
             if self._cancel_requested():
                 return self._cancelled(events=events, attempts=attempts, usage=usage)
             try:
-                response: ProviderResponse = self.provider.chat(messages, tools=schemas)
+                response: ProviderResponse = self._chat(messages, schemas)
             except ProviderError as exc:
                 events.append({"type": "error", "message": str(exc)})
                 return self._result("provider_error", events=events, attempts=attempts,
@@ -336,8 +361,17 @@ class AgentLoop:
             result = {"ok": False, "error": "no tool executor configured"}
         else:
             try:
-                result = self.executor.execute(call.name, call.arguments,
-                                               approval_id=approved).to_dict()
+                if self.trace is None:
+                    result = self.executor.execute(call.name, call.arguments,
+                                                   approval_id=approved).to_dict()
+                else:
+                    with self.trace.span("execute_tool", "execute_tool",
+                                         parent_span_id=self._active_span,
+                                         attributes={"gen_ai.tool.name": call.name}) as span:
+                        tool_result = self.executor.execute(
+                            call.name, call.arguments, approval_id=approved)
+                        span["gen_ai.tool.success"] = bool(tool_result.ok)
+                        result = tool_result.to_dict()
             except Exception as exc:  # noqa: BLE001 - 工具异常不拖垮整个 worker
                 events.append({"type": "error",
                                "message": f"tool execution failed: {type(exc).__name__}"})
@@ -362,6 +396,17 @@ class AgentLoop:
         return result
 
     def resume(self, state: dict[str, Any], *, approval_id: str | None = None) -> AgentRunResult:
+        if self.trace is None:
+            return self._resume(state, approval_id=approval_id)
+        with self.trace.span("invoke_agent", "invoke_agent", attributes={"resume": True}) as span:
+            previous = self._active_span
+            self._active_span = span["span_id"]
+            try:
+                return self._resume(state, approval_id=approval_id)
+            finally:
+                self._active_span = previous
+
+    def _resume(self, state: dict[str, Any], *, approval_id: str | None = None) -> AgentRunResult:
         """审批通过后从挂起点继续；state 来自 AgentRunResult.pending。"""
         if not isinstance(state, dict) or not state.get("tool"):
             raise ValueError("invalid pending state")

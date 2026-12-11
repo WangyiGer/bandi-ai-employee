@@ -8,6 +8,7 @@ from typing import Any
 
 from .. import config
 from ..dispatch.models import Dispatch
+from ..trace import TraceRecorder
 from .loop import AgentConfig, AgentLoop, AgentRunResult
 from .providers.base import Provider
 from .runner import M1ToolGate
@@ -65,6 +66,7 @@ class AgentWorker:
             tool_gate=gate,
             tool_ack=gate.ack,
             cancel_event=cancel_event,
+            trace=TraceRecorder(run_id, model=str(getattr(self.provider, "model", "") or "")),
         )
 
     def run(self, dispatch: Dispatch, client, run_id: str, *,

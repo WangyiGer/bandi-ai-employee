@@ -8,6 +8,7 @@ from typing import Any
 from .loop import AgentConfig, AgentLoop, AgentRunResult
 from .providers.base import Provider
 from .tools.executor import ToolExecutor
+from ..trace import TraceRecorder
 
 
 class M1ToolGate:
@@ -45,5 +46,6 @@ def run_agent_task(*, provider: Provider, executor: ToolExecutor, client,
         tool_gate=gate,
         tool_ack=gate.ack,
         cancel_event=cancel_event,
+        trace=TraceRecorder(run_id, model=str(getattr(provider, "model", "") or "")),
     )
     return loop.run(task_text, boundary=boundary)
