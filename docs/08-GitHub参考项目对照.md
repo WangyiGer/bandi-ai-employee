@@ -293,8 +293,8 @@ python -m pytest -q
 
 | 能力 | 参考实现 | 当前 M1/V2 | 差距 | 建议 |
 | --- | --- | --- | --- | --- |
-| verdict 语义 | Cordum 五值 + 未知即 DENY | M1 二值 + `tools.json` 登记 | 缺"未知/未登记一律拒绝"的显式测试 | P1 |
-| 审批是"已解决事件" | Cordum ProvenanceGate：requested ≠ approved | M1 有 approved/expired/consumed 状态 | 缺 requested 与 resolved 的审计事件区分及单测 | P1 |
+| verdict 语义 | Cordum 五值 + 未知即 DENY | M1 三值（allow / approval_required / deny），`ContractsTest.unknownToolIsDenied` 已覆盖未登记工具 | 缺 THROTTLE 与 ALLOW_WITH_CONSTRAINTS；HTTP 入口无 unknown tool 用例 | P3（单租户、无限流需求，暂不引入） |
+| 审批是“已解决事件” | Cordum ProvenanceGate：requested ≠ approved | `approval_requested` / `approval_resolved` / `approval_expired` 已写入审计链 | 原判为缺口是只读 README 的误判 | 已闭合（2026-12-12 补两个用例） |
 | 审批绑定动作指纹 | Cordum `action_hash`；AEGIS receipt | M1 `args_digest`（规范化 SHA-256） | 已有；缺跨进程"放行凭证" | P2 |
 | 审计不可否认 | AEGIS Merkle + Ed25519；Cordum verifiable chain | M1 SHA-256 hash chain | 缺签名与外部 inclusion proof | P3 |
 | 策略只能收紧 | AEGIS `strictest()` | M1 单层判定 | 缺多层策略取最严的结构性保证 | P2 |
@@ -309,9 +309,9 @@ python -m pytest -q
 
 ### 8.7 建议落地顺序
 
-1. **`docs/12-能力声明与证据分级.md`（G-01…）**（已完成，21 条声明 / A17 B2 A+C2）：纯文档，零代码风险，直接把"我们保证什么、哪条测试证明、它没证明什么"写成表。这是本轮最高性价比，也直接改善 `production_release=false` 的对外口径。
-2. **M1 verdict 三值化 + 未登记工具默认拒绝**：补 `unknown→deny` 与"未登记工具不产生 attempt"的测试；先不改状态机。
-3. **审批 requested/resolved 审计事件区分**：审批请求写 `approval_requested`，消费/拒绝/过期写 `approval_resolved`；补"只有 requested 不算批准"的单测。
+1. **`docs/12-能力声明与证据分级.md`（G-01…）**（已完成，22 条声明 / A18 B2 A+C2）：纯文档，零代码风险
+2. ~~M1 verdict 三值化 + 未登记工具默认拒绝~~ **已确认本就存在**：三值裁决 + `ContractsTest.unknownToolIsDenied` 在 `ba9329d` 已有；仅缺 THROTTLE/约束类裁决，按 P3 暂不引入。
+3. ~~审批 requested/resolved 审计事件区分~~ **已闭合**（2026-12-12）：事件原本就写入，补 `ApprovalTest.approvalLifecycleIsAuditedAsRequestedThenResolved` 与 `expiredApprovalIsAuditedAsExpiredAndNeverResolved`，Maven 91 tests 全绿。
 4. **预算层级**：M1 增加日/agent 上限配置（默认关闭），拒绝路径先行；reservation 并发上限单独测。
 5. **exclusiveResume / takeover**：M1 已有 run 唯一性；补"两个 worker 同时 `start` 同一 run"的原子拒绝测试，并把失败口径写成 `in_doubt → 需人工接管`。
 6. **decision receipt（本地版）**：先做 HMAC/Ed25519 收据，worker 执行前验证；不引入 Merkle，不做对外证明。
@@ -336,3 +336,12 @@ python -m pytest -q
 - `OpenHands/OpenHands`、`letta-ai/letta`、`conductor-oss/conductor`、`manor-os/manor-ai`、`synergycodes/workflowbuilder`、`AMAP-ML/LongHorizon-Harness` → 仓库元数据与描述
 
 复核方式：在 GitHub 仓库页直接读上述文件；星数与许可取自仓库元数据，会随时间变化，不作为结论依据。
+
+### 8.10 复核后修正（2026-12-12）
+
+§8.6 与 §8.7 的第 1 版是“只读 README 就下结论”。随后核对 M1 源码，发现两处误判：
+
+- **verdict 不是二值**：`Contracts.java` 已产出 `allow / approval_required / deny` 三值，`ContractsTest.unknownToolIsDenied` 已经覆盖“未登记工具一律拒绝”。真正的缺口只剩 `THROTTLE` 与 `ALLOW_WITH_CONSTRAINTS`，在单租户、无限流需求的当前形态下没有收益，降为 P3。
+- **审批审计事件不是缺失**：`ApprovalService` 在请求时写 `approval_requested`（带 `approval_id/tool/args_digest/expires_at/from_status/to_status`），裁决时写 `approval_resolved`（带 `decision/operator/tool`），过期时写 `approval_expired`（`reason=approval_timeout`）。缺的只是**证明这些事件存在的测试**，已于 2026-12-12 补上。
+
+教训留在文里而不是删掉：对照表的价值取决于读到的层次。读 README 得到机制宣称，读源码得到当前实现；凡是没有落到测试名的“缺口”，都应先按未核实处理。

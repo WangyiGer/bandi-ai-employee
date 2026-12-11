@@ -1,7 +1,9 @@
 package com.bandi.m1;
 
 import com.bandi.m1.approval.ApprovalService;
+import com.bandi.m1.audit.AuditChain;
 import com.bandi.m1.contract.Contracts;
+import com.bandi.m1.contract.Json;
 import com.bandi.m1.http.ApiException;
 import com.bandi.m1.policy.ToolPolicy;
 import com.bandi.m1.run.RunService;
@@ -19,6 +21,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApprovalTest {
     @TempDir
@@ -276,5 +279,81 @@ class ApprovalTest {
         Map<String, Object> after = runs.get(runId);
         assertEquals(0L, ((Map<?, ?>) after.get("budget")).get("reserved"));
         assertEquals("cancelled", after.get("status"));
+    }
+
+    /** 审批必须有"已请求"与"已裁决"两个可区分的审计事件；只有 requested 不构成放行证据。 */
+    @Test
+    void approvalLifecycleIsAuditedAsRequestedThenResolved() {
+        String runId = startedRun("0020");
+        String approvalId = String.valueOf(dangerousCall(runId).get("approval_id"));
+
+        List<Map<String, Object>> beforeResolution = AuditChain.list(db.connection(), runId);
+        assertTrue(hasEvent(beforeResolution, "approval_requested", approvalId));
+        assertEquals(false, hasEvent(beforeResolution, "approval_resolved", approvalId));
+        assertEquals("waiting_approval", payloadOf(beforeResolution, "approval_requested", approvalId).get("to_status"));
+        assertEquals("fs.delete", payloadOf(beforeResolution, "approval_requested", approvalId).get("tool"));
+
+        approvals.resolve(runId, resolveBody(approvalId, "approved", "approval-audit-0001"));
+
+        List<Map<String, Object>> afterResolution = AuditChain.list(db.connection(), runId);
+        Map<String, Object> resolved = payloadOf(afterResolution, "approval_resolved", approvalId);
+        assertEquals("approved", resolved.get("decision"));
+        assertEquals("ou_owner_01", resolved.get("operator"));
+        assertEquals("fs.delete", resolved.get("tool"));
+        assertTrue(seqOf(afterResolution, "approval_resolved", approvalId)
+                > seqOf(afterResolution, "approval_requested", approvalId));
+        assertEquals(true, AuditChain.verify(db.connection(), runId).get("ok"));
+    }
+
+    /** 过期只能留下 expired 事件，不得伪造成 resolved，也不得留下"成功"的口径。 */
+    @Test
+    void expiredApprovalIsAuditedAsExpiredAndNeverResolved() {
+        ApprovalService expiring = new ApprovalService(db, contracts, 0);
+        ToolPolicy expiringTools = new ToolPolicy(db, contracts, expiring);
+        String runId = startedRun("0021");
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("tool", "fs.delete");
+        body.put("args", Map.of("path", "old.log"));
+        String approvalId = String.valueOf(expiringTools.request(runId, body).get("approval_id"));
+
+        expiring.sweepExpired();
+
+        List<Map<String, Object>> events = AuditChain.list(db.connection(), runId);
+        assertTrue(hasEvent(events, "approval_expired", approvalId));
+        assertEquals(false, hasEvent(events, "approval_resolved", approvalId));
+        assertEquals("approval_timeout", payloadOf(events, "approval_expired", approvalId).get("reason"));
+        assertEquals(true, AuditChain.verify(db.connection(), runId).get("ok"));
+    }
+
+    private boolean hasEvent(List<Map<String, Object>> events, String type, String approvalId) {
+        for (Map<String, Object> event : events) {
+            if (type.equals(event.get("event_type")) && approvalId.equals(payload(event).get("approval_id"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Map<String, Object> payloadOf(List<Map<String, Object>> events, String type, String approvalId) {
+        for (Map<String, Object> event : events) {
+            if (type.equals(event.get("event_type")) && approvalId.equals(payload(event).get("approval_id"))) {
+                return payload(event);
+            }
+        }
+        throw new AssertionError("no " + type + " event for " + approvalId);
+    }
+
+    private int seqOf(List<Map<String, Object>> events, String type, String approvalId) {
+        for (Map<String, Object> event : events) {
+            if (type.equals(event.get("event_type")) && approvalId.equals(payload(event).get("approval_id"))) {
+                return ((Number) event.get("seq_no")).intValue();
+            }
+        }
+        throw new AssertionError("no " + type + " event for " + approvalId);
+    }
+
+    private Map<String, Object> payload(Map<String, Object> event) {
+        return Json.asObject(event.get("payload"));
     }
 }
