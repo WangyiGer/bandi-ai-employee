@@ -120,6 +120,7 @@ public final class HttpApi {
             payload.put("contract_version", contracts.version());
             payload.put("time", Time.now());
             payload.put("halted", halt.status().get("halted"));
+            payload.put("budget_caps", runs.spendCaps().view());
             return new Route(200, payload);
         }
         if ("GET".equals(method) && "/".equals(path)) {

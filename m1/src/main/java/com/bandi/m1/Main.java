@@ -1,6 +1,7 @@
 package com.bandi.m1;
 
 import com.bandi.m1.approval.ApprovalService;
+import com.bandi.m1.budget.SpendCaps;
 import com.bandi.m1.contract.Contracts;
 import com.bandi.m1.control.HaltService;
 import com.bandi.m1.http.HttpApi;
@@ -33,14 +34,16 @@ public final class Main {
         Contracts contracts = Contracts.load(contractRoot);
         Db db = new Db(data.resolve("m1.db"));
         HaltService halt = new HaltService(db);
-        RunService runs = new RunService(db, contracts, halt);
+        SpendCaps spendCaps = SpendCaps.from(options);
+        RunService runs = new RunService(db, contracts, halt, spendCaps);
         ApprovalService approvals = new ApprovalService(db, contracts);
         ToolPolicy toolPolicy = new ToolPolicy(db, contracts, approvals, halt);
         HttpApi api = new HttpApi(port, runs, toolPolicy, approvals, contracts, bearerToken);
         api.start();
         System.out.println("M1 listening on http://127.0.0.1:" + api.port()
                 + " data=" + data.toAbsolutePath() + " contract=" + contracts.version()
-                + " auth=" + (bearerToken.isBlank() ? "off" : "on"));
+                + " auth=" + (bearerToken.isBlank() ? "off" : "on")
+                + " budget_caps=" + (spendCaps.isUnlimited() ? "unlimited" : spendCaps.view()));
         System.out.flush();
 
         CountDownLatch latch = new CountDownLatch(1);

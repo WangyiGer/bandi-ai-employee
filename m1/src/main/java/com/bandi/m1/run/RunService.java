@@ -2,6 +2,7 @@ package com.bandi.m1.run;
 
 import com.bandi.m1.audit.AuditChain;
 import com.bandi.m1.budget.BudgetService;
+import com.bandi.m1.budget.SpendCaps;
 import com.bandi.m1.contract.Contracts;
 import com.bandi.m1.contract.Json;
 import com.bandi.m1.control.HaltService;
@@ -26,15 +27,25 @@ public final class RunService {
     private final Db db;
     private final Contracts contracts;
     private final HaltService halt;
+    private final SpendCaps spendCaps;
 
     public RunService(Db db, Contracts contracts) {
         this(db, contracts, new HaltService(db));
     }
 
     public RunService(Db db, Contracts contracts, HaltService halt) {
+        this(db, contracts, halt, SpendCaps.unlimited());
+    }
+
+    public RunService(Db db, Contracts contracts, HaltService halt, SpendCaps spendCaps) {
         this.db = db;
         this.contracts = contracts;
         this.halt = halt;
+        this.spendCaps = spendCaps;
+    }
+
+    public SpendCaps spendCaps() {
+        return spendCaps;
     }
 
     /** HTTP 层与测试共用同一个停止权实例，避免两个开关读同一张表却各自为政。 */
@@ -78,6 +89,7 @@ public final class RunService {
                 throw new ApiException(409, "halted",
                         "control plane is halted; resume before admitting new work");
             }
+            spendCaps.checkCreate(connection, assignee, budget, contracts.terminal());
             String now = Time.now();
             String runId = Ids.runId();
             Run run = new Run(runId, key, contracts.initialState(), assignee, tier, budget, 0, 0,
