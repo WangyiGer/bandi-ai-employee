@@ -26,7 +26,7 @@ E:\Ai员工
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   331 条 pytest
+│  ├─ tests/                   350 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -49,14 +49,27 @@ E:\Ai员工
 ### 3.2 跑测试
 
 ```powershell
-# Java：97 条 JUnit
+# Java：123 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：331 条 pytest
+# Python：350 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
 ```
+
+### 3.2.1 跑 Agent 评测
+
+```powershell
+# 开发自测：Stub M1，20 个 case ×1
+cd .\v2
+python -m bandi.eval --provider ollama --model qwen3-gpu:latest --trials 1 --m1-mode stub
+
+# Nightly：自起独立 M1，3 trials，pass^3 低于 0.9 退出 1
+.\tools\eval-nightly.ps1 -Model qwen3-gpu:latest -Trials 3 -MinPassRate 0.9
+```
+
+评测定义与限制见 `docs/14-Agent评测集.md`；当前基线 `qwen3-gpu:latest` 20/20 ×1，真 M1 冒烟 3 case ×3 = 9/9。
 
 ### 3.3 启动 M1
 
@@ -265,7 +278,7 @@ python -m bandi.selfdev develop `
 
 这些不是“漏做”，是为了在当前机器上可复现而做的显式取舍：
 
-1. **Java 17 替代 Java 21**：本机只有 JDK 17，`pom.xml` 用 `release 17`；Maven 构建与 122 条测试全绿。
+1. **Java 17 替代 Java 21**：本机只有 JDK 17，`pom.xml` 用 `release 17`；Maven 构建与 123 条测试全绿。
 2. **12 条合法边替代文档的 9 条**：否则 `degraded`、`outcome_unknown -> cancelled` 与运行中取消不可达。
 3. **`GET /runs` 故意 404**：不返回空列表，避免调用方把“没查到”当“没有任务”导致重复执行。
 4. **Tauri -> tkinter 只读控制台**：环境没有 Rust 工具链；保留“只读、无写入口”的语义。
@@ -279,7 +292,7 @@ python -m bandi.selfdev develop `
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 122 tests, 0 failures, 0 errors |
-| Python pytest | 341 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出、备份排除规则、M1 停止权与本地 Web 停机门、审批改参、run 级能力声明、不可信输入外发闸、最小 GenAI trace、日/月/agent 预算硬闸、双人审批与渐进授权） |
+| Python pytest | 350 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出、备份排除规则、M1 停止权与本地 Web 停机门、审批改参、run 级能力声明、不可信输入外发闸、最小 GenAI trace、日/月/agent 预算硬闸、双人审批、渐进授权、20 任务 Agent 评测集与 allow-dot 边界） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |

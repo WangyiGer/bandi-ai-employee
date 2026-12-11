@@ -75,8 +75,8 @@ public final class RunService {
                     "only frozen contract " + contracts.version() + " is accepted");
         }
         String source = Json.text(body, "source", "unknown");
-        if (!List.of("feishu", "desktop", "verify", "unknown").contains(source)) {
-            throw new ApiException(400, "invalid_source", "source must be feishu/desktop/verify");
+        if (!List.of("feishu", "desktop", "verify", "eval", "unknown").contains(source)) {
+            throw new ApiException(400, "invalid_source", "source must be feishu/desktop/verify/eval");
         }
         int priority = (int) Json.longValue(body, "priority", 5);
         RunCapabilities capabilities = RunCapabilities.parse(body.get("capabilities"), contracts);

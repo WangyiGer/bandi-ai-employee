@@ -148,3 +148,12 @@ def test_unknown_tool(tmp_path):
     result = make_executor(tmp_path).execute("nope", {})
     assert not result.ok
     assert "unknown tool" in result.error
+
+def test_allow_dot_covers_whole_workspace_but_not_deny(tmp_path):
+    (tmp_path / "README.md").write_text("hello", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("secret", encoding="utf-8")
+    executor = ToolExecutor(tmp_path, allow=["."], deny=[".git"])
+    assert executor.execute("fs.read", {"path": "README.md"}).ok
+    denied = executor.execute("fs.read", {"path": ".git/config"})
+    assert not denied.ok and "denied" in denied.error

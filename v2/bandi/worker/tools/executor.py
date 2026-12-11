@@ -109,7 +109,7 @@ class ToolExecutor:
             relative = candidate.relative_to(self.root).as_posix()
         except ValueError as exc:
             raise ValueError("path escapes workspace root") from exc
-        if self.allow and not any(relative == p or relative.startswith(p + "/") for p in self.allow):
+        if self.allow and "." not in self.allow and not any(relative == p or relative.startswith(p + "/") for p in self.allow):
             raise ValueError(f"path outside allow boundary: {relative}")
         if any(relative == p or relative.startswith(p + "/") for p in self.deny):
             raise ValueError(f"path is denied: {relative}")

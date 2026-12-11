@@ -283,4 +283,17 @@ class RunServiceTest {
         assertEquals(409, error.status());
         assertEquals("already_terminal", error.code());
     }
+
+    @Test
+    void evalSourceIsAcceptedAndUnknownSourceRejected() {
+        Map<String, Object> eval = TestSupport.createBody("create-source-eval");
+        eval.put("source", "eval");
+        assertNotNull(runs.create(eval).get("run_id"));
+
+        Map<String, Object> bad = TestSupport.createBody("create-source-bad");
+        bad.put("source", "sms");
+        ApiException error = assertThrows(ApiException.class, () -> runs.create(bad));
+        assertEquals(400, error.status());
+        assertEquals("invalid_source", error.code());
+    }
 }
