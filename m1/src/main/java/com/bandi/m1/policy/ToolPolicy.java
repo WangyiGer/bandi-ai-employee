@@ -39,6 +39,17 @@ public final class ToolPolicy {
     }
 
     public Map<String, Object> request(String runId, Map<String, Object> body) {
+        try {
+            return requestOnce(runId, body);
+        } catch (ApiException exc) {
+            if (exc.code() != null && exc.code().startsWith("capability_")) {
+                auditCapabilityDenied(runId, body, exc);
+            }
+            throw exc;
+        }
+    }
+
+    private Map<String, Object> requestOnce(String runId, Map<String, Object> body) {
         return db.tx(connection -> {
             if (halt.isHalted(connection)) {
                 throw new ApiException(409, "halted",
@@ -51,6 +62,15 @@ public final class ToolPolicy {
             Map<String, Object> args = body.get("args") instanceof Map<?, ?> map
                     ? Json.asObject(map) : new LinkedHashMap<>();
             String argsDigest = JsonCanon.sha256Hex(args);
+
+            RunCapabilities capabilities = RunCapabilities.load(connection, runId).orElse(null);
+            if (capabilities != null) {
+                Map<String, Object> violation = capabilities.violation(tool, args);
+                if (violation != null) {
+                    throw new ApiException(403, String.valueOf(violation.get("code")),
+                            String.valueOf(violation.get("message")), violation.get("detail"));
+                }
+            }
 
             if (approvalId != null) {
                 Map<String, Object> approval = approvals.get(connection, approvalId)
@@ -165,6 +185,27 @@ public final class ToolPolicy {
             response.put("status", "acked");
             return response;
         });
+    }
+
+    /** 能力拒绝也要留痕；主事务已回滚，这里单独开事务写审计。 */
+    private void auditCapabilityDenied(String runId, Map<String, Object> body, ApiException exc) {
+        Object tool = body == null ? null : body.get("tool");
+        try {
+            db.tx(connection -> {
+                requireRun(connection, runId);
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("tool", tool);
+                payload.put("code", exc.code());
+                payload.put("message", exc.getMessage());
+                if (exc.detail() != null) {
+                    payload.put("detail", exc.detail());
+                }
+                AuditChain.append(connection, runId, "capability_denied", payload);
+                return null;
+            });
+        } catch (RuntimeException ignored) {
+            // 拒绝审计写不进去时不能掩盖原始 403。
+        }
     }
 
     private static void requirePendingScope(Map<String, Object> pending, String tool, String argsDigest) {

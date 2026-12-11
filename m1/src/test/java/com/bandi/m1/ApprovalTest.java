@@ -326,6 +326,69 @@ class ApprovalTest {
         assertEquals(true, AuditChain.verify(db.connection(), runId).get("ok"));
     }
 
+    @Test
+    void editedArgsAreApprovedAndBoundToNewDigest() {
+        String runId = startedRun("0015");
+        String approvalId = String.valueOf(dangerousCallWith(runId, "old.log").get("approval_id"));
+        Map<String, Object> body = resolveBody(approvalId, "approved", "approval-edit-0001");
+        body.put("edited_args", Map.of("path", "new.log"));
+        Map<String, Object> resolved = approvals.resolve(runId, body);
+        assertEquals(true, resolved.get("edited_args"));
+        assertEquals("已按修改后的参数放行，继续执行",
+                Json.asObject(resolved.get("card")).get("toast"));
+
+        Map<String, Object> old = new LinkedHashMap<>();
+        old.put("tool", "fs.delete");
+        old.put("args", Map.of("path", "old.log"));
+        old.put("approval_id", approvalId);
+        ApiException stale = assertThrows(ApiException.class, () -> tools.request(runId, old));
+        assertEquals(409, stale.status());
+        assertEquals("approval_args_mismatch", stale.code());
+
+        Map<String, Object> edited = new LinkedHashMap<>();
+        edited.put("tool", "fs.delete");
+        edited.put("args", Map.of("path", "new.log"));
+        edited.put("approval_id", approvalId);
+        assertEquals("allowed", tools.request(runId, edited).get("decision"));
+
+        Map<String, Object> resolvedEvent = payloadOf(
+                AuditChain.list(db.connection(), runId), "approval_resolved", approvalId);
+        assertEquals(true, resolvedEvent.get("edited_args"));
+        assertNotEquals(resolvedEvent.get("original_args_digest"), resolvedEvent.get("args_digest"));
+        assertEquals(true, AuditChain.verify(db.connection(), runId).get("ok"));
+    }
+
+    @Test
+    void editedArgsRequireApprovedDecisionAndObjectShape() {
+        String runId = startedRun("0016");
+        String approvalId = String.valueOf(dangerousCallWith(runId, "old.log").get("approval_id"));
+
+        Map<String, Object> denied = resolveBody(approvalId, "denied", "approval-edit-deny-0001");
+        denied.put("edited_args", Map.of("path", "new.log"));
+        ApiException notApproved = assertThrows(ApiException.class, () -> approvals.resolve(runId, denied));
+        assertEquals(400, notApproved.status());
+        assertEquals("edited_args_not_allowed", notApproved.code());
+
+        Map<String, Object> malformed = resolveBody(approvalId, "approved", "approval-edit-bad-0001");
+        malformed.put("edited_args", "new.log");
+        ApiException badShape = assertThrows(ApiException.class, () -> approvals.resolve(runId, malformed));
+        assertEquals(400, badShape.status());
+        assertEquals("invalid_edited_args", badShape.code());
+    }
+
+    @Test
+    void editedArgsCannotBeAppliedAfterDecision() {
+        String runId = startedRun("0017");
+        String approvalId = String.valueOf(dangerousCallWith(runId, "old.log").get("approval_id"));
+        approvals.resolve(runId, resolveBody(approvalId, "approved", "approval-edit-late-0001"));
+
+        Map<String, Object> late = resolveBody(approvalId, "approved", "approval-edit-late-0002");
+        late.put("edited_args", Map.of("path", "new.log"));
+        ApiException error = assertThrows(ApiException.class, () -> approvals.resolve(runId, late));
+        assertEquals(409, error.status());
+        assertEquals("approval_already_decided", error.code());
+    }
+
     private boolean hasEvent(List<Map<String, Object>> events, String type, String approvalId) {
         for (Map<String, Object> event : events) {
             if (type.equals(event.get("event_type")) && approvalId.equals(payload(event).get("approval_id"))) {

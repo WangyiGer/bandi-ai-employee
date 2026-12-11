@@ -133,6 +133,17 @@ public final class Db implements AutoCloseable {
                       created_at TEXT NOT NULL
                     )
                     """);
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS run_capabilities (
+                      run_id TEXT PRIMARY KEY,
+                      tools_json TEXT,
+                      read_roots_json TEXT NOT NULL,
+                      write_roots_json TEXT NOT NULL,
+                      workspace TEXT,
+                      egress INTEGER NOT NULL DEFAULT 0,
+                      created_at TEXT NOT NULL
+                    )
+                    """);
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status)");
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_side_effects_status ON side_effects(run_id, attempt_status)");
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_approvals_run ON approvals(run_id, decision)");

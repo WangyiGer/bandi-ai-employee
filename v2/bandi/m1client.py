@@ -75,7 +75,7 @@ class HttpM1Client:
     def create_run(self, idempotency_key: str, dispatch_id: str, assignee: str,
                    capability_tier: int, budget_micro_usd: int,
                    contract_version: str | None = None, source: str | None = None,
-                   priority: int | None = None) -> dict:
+                   priority: int | None = None, capabilities: dict | None = None) -> dict:
         if not idempotency_key:
             raise LocalInputError("idempotency_key is required")
         payload = {
@@ -91,6 +91,8 @@ class HttpM1Client:
             payload["source"] = source
         if priority is not None:
             payload["priority"] = int(priority)
+        if capabilities is not None:
+            payload["capabilities"] = capabilities
         return self._request("POST", "/runs", payload)[1]
 
     def get_run(self, run_id: str) -> dict:
@@ -139,16 +141,20 @@ class HttpM1Client:
         )[1]
 
     def resolve_approval(self, run_id: str, approval_id: str, decision: str,
-                         operator: str, idempotency_key: str) -> dict:
+                         operator: str, idempotency_key: str,
+                         edited_args: dict | None = None) -> dict:
+        payload = {
+            "approval_id": approval_id,
+            "decision": decision,
+            "operator": operator,
+            "idempotency_key": idempotency_key,
+        }
+        if edited_args is not None:
+            payload["edited_args"] = edited_args
         return self._request(
             "POST",
             f"/approvals/{urllib.parse.quote(run_id)}/resolve",
-            {
-                "approval_id": approval_id,
-                "decision": decision,
-                "operator": operator,
-                "idempotency_key": idempotency_key,
-            },
+            payload,
         )[1]
 
     def audit(self, run_id: str) -> dict:
@@ -215,7 +221,7 @@ class StubM1Client:
     def create_run(self, idempotency_key: str, dispatch_id: str, assignee: str,
                    capability_tier: int, budget_micro_usd: int,
                    contract_version: str | None = None, source: str | None = None,
-                   priority: int | None = None) -> dict:
+                   priority: int | None = None, capabilities: dict | None = None) -> dict:
         if not idempotency_key:
             raise LocalInputError("idempotency_key is required")
         if self.control.get("halted"):
@@ -239,6 +245,8 @@ class StubM1Client:
             "created_at": "2026-12-05T00:00:00+08:00",
             "updated_at": "2026-12-05T00:00:00+08:00",
         }
+        if capabilities is not None:
+            self.runs[run_id]["capabilities"] = dict(capabilities)
         return {"run_id": run_id, "status": "created", "created": True,
                 "idempotency_key": idempotency_key}
 
@@ -309,14 +317,19 @@ class StubM1Client:
         return {"run_id": run_id, "attempt_no": attempt_no, "status": "acked"}
 
     def resolve_approval(self, run_id: str, approval_id: str, decision: str,
-                         operator: str, idempotency_key: str) -> dict:
+                         operator: str, idempotency_key: str,
+                         edited_args: dict | None = None) -> dict:
         approval = self.approvals.get(approval_id)
         if approval is None:
             raise NotFoundError("approval not found", status=404, code="approval_not_found")
         approval["decision"] = decision
         self.runs[run_id]["status"] = "running" if decision == "approved" else "cancelled"
+        toast = "已放行"
+        if decision == "approved" and edited_args is not None:
+            toast = "已按修改后的参数放行"
         return {"run_id": run_id, "run_status": self.runs[run_id]["status"],
-                "side_effects": 0, "card": {"toast": "已放行" if decision == "approved" else "已取消"}}
+                "side_effects": 0, "edited_args": edited_args is not None,
+                "card": {"toast": toast}}
 
     def audit(self, run_id: str) -> dict:
         return {"run_id": run_id, "ok": True, "events": 1, "head": "0" * 64, "items": []}

@@ -89,6 +89,22 @@ def test_create_run_payload(server):
     assert payload["budget_micro_usd"] == 500000
     assert payload["capability_tier"] == 2
     assert payload["priority"] == 5
+    assert "capabilities" not in payload
+
+
+def test_create_run_with_capabilities_and_edited_approval(server):
+    base, handler = server
+    handler.routes[("POST", "/runs")] = (201, {"run_id": "run-1", "status": "created"})
+    handler.routes[("POST", "/approvals/run-1/resolve")] = (200, {"run_status": "running"})
+    client = HttpM1Client(base)
+    caps = {"tools": ["fs.read"], "read_roots": ["E:\\Ai员工"], "egress": False}
+    client.create_run("key", "dsp-1", "coder-01", 1, 1000, capabilities=caps)
+    assert handler.captured[-1][2]["capabilities"] == caps
+    client.resolve_approval("run-1", "apv-1", "approved", "ou_owner", "idem-1",
+                            edited_args={"path": "new.log"})
+    payload = handler.captured[-1][2]
+    assert payload["edited_args"] == {"path": "new.log"}
+    assert payload["approval_id"] == "apv-1"
 
 
 def test_list_runs_returns_none_on_not_wired(server):

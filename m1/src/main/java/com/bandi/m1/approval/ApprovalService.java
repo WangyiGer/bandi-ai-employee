@@ -3,6 +3,7 @@ package com.bandi.m1.approval;
 import com.bandi.m1.audit.AuditChain;
 import com.bandi.m1.budget.BudgetService;
 import com.bandi.m1.contract.Contracts;
+import com.bandi.m1.contract.Json;
 import com.bandi.m1.contract.JsonCanon;
 import com.bandi.m1.http.ApiException;
 import com.bandi.m1.run.Run;
@@ -101,6 +102,19 @@ public final class ApprovalService {
         if (!"approved".equals(decision) && !"denied".equals(decision)) {
             throw new ApiException(400, "invalid_decision", "decision must be approved or denied");
         }
+        Map<String, Object> editedArgs = null;
+        Object editedValue = body.get("edited_args");
+        if (editedValue != null) {
+            if (!"approved".equals(decision)) {
+                throw new ApiException(400, "edited_args_not_allowed",
+                        "edited_args is only valid with decision=approved");
+            }
+            if (!(editedValue instanceof Map<?, ?> map)) {
+                throw new ApiException(400, "invalid_edited_args", "edited_args must be an object");
+            }
+            editedArgs = Json.asObject(map);
+        }
+        final Map<String, Object> edited = editedArgs;
         return db.tx(connection -> {
             Optional<Map<String, Object>> stored = IdempotencyStore.get(connection, "approval", idemKey);
             if (stored.isPresent()) {
@@ -120,8 +134,12 @@ public final class ApprovalService {
                         "approval expired before a decision; run was cancelled");
             }
             if (!"pending".equals(current)) {
+                if (edited != null) {
+                    throw new ApiException(409, "approval_already_decided",
+                            "edited_args only apply while the approval is pending");
+                }
                 if (current.equals(decision)) {
-                    Map<String, Object> response = responseFor(connection, run, decision);
+                    Map<String, Object> response = responseFor(connection, run, decision, false, null);
                     IdempotencyStore.put(connection, "approval", idemKey, response);
                     return response;
                 }
@@ -132,6 +150,9 @@ public final class ApprovalService {
                         "run is not waiting_approval: " + run.status());
             }
             String now = Time.now();
+            String effectiveDigest = edited == null
+                    ? (approval.get("args_digest") instanceof String text ? text : null)
+                    : JsonCanon.sha256Hex(edited);
             try (PreparedStatement statement = connection.prepareStatement(
                     "UPDATE approvals SET decision = ?, operator = ?, updated_at = ? WHERE approval_id = ?")) {
                 statement.setString(1, decision);
@@ -141,6 +162,17 @@ public final class ApprovalService {
                 statement.executeUpdate();
             } catch (SQLException exc) {
                 throw new IllegalStateException("update approval failed", exc);
+            }
+            if (edited != null) {
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE approvals SET args_json = ?, args_digest = ? WHERE approval_id = ?")) {
+                    statement.setString(1, JsonCanon.canonical(edited));
+                    statement.setString(2, effectiveDigest);
+                    statement.setString(3, approvalId);
+                    statement.executeUpdate();
+                } catch (SQLException exc) {
+                    throw new IllegalStateException("update approval args failed", exc);
+                }
             }
             if ("approved".equals(decision)) {
                 RunRepository.updateStatus(connection, runId, "running", now);
@@ -153,20 +185,38 @@ public final class ApprovalService {
             payload.put("decision", decision);
             payload.put("operator", operator);
             payload.put("tool", approval.get("tool_name"));
+            if (edited != null) {
+                payload.put("edited_args", true);
+                payload.put("original_args_digest", approval.get("args_digest"));
+                payload.put("args_digest", effectiveDigest);
+                payload.put("edited_args_json", edited);
+            }
             AuditChain.append(connection, runId, "approval_resolved", payload);
-            Map<String, Object> response = responseFor(connection, RunRepository.findById(connection, runId).orElse(run), decision);
+            Map<String, Object> response = responseFor(connection,
+                    RunRepository.findById(connection, runId).orElse(run), decision, edited != null, effectiveDigest);
             IdempotencyStore.put(connection, "approval", idemKey, response);
             return response;
         });
     }
 
-    private Map<String, Object> responseFor(Connection connection, Run run, String decision) {
+    private Map<String, Object> responseFor(Connection connection, Run run, String decision,
+                                            boolean editedArgs, String argsDigest) {
         Map<String, Object> card = new LinkedHashMap<>();
-        card.put("toast", "approved".equals(decision) ? "已放行，继续执行" : "已取消，零副作用");
+        String toast;
+        if ("approved".equals(decision)) {
+            toast = editedArgs ? "已按修改后的参数放行，继续执行" : "已放行，继续执行";
+        } else {
+            toast = "已取消，零副作用";
+        }
+        card.put("toast", toast);
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("run_id", run.runId());
         response.put("run_status", run.status());
         response.put("side_effects", "denied".equals(decision) ? 0 : SideEffectService.count(connection, run.runId()));
+        response.put("edited_args", editedArgs);
+        if (editedArgs) {
+            response.put("args_digest", argsDigest);
+        }
         response.put("card", card);
         return response;
     }

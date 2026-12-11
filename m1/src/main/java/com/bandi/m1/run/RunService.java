@@ -6,6 +6,7 @@ import com.bandi.m1.contract.Contracts;
 import com.bandi.m1.contract.Json;
 import com.bandi.m1.control.HaltService;
 import com.bandi.m1.http.ApiException;
+import com.bandi.m1.policy.RunCapabilities;
 import com.bandi.m1.sideeffect.SideEffectService;
 import com.bandi.m1.store.Db;
 import com.bandi.m1.store.IdempotencyStore;
@@ -65,6 +66,7 @@ public final class RunService {
             throw new ApiException(400, "invalid_source", "source must be feishu/desktop/verify");
         }
         int priority = (int) Json.longValue(body, "priority", 5);
+        RunCapabilities capabilities = RunCapabilities.parse(body.get("capabilities"), contracts);
 
         return db.tx(connection -> {
             Optional<Run> existing = RunRepository.findByIdempotencyKey(connection, key);
@@ -80,6 +82,9 @@ public final class RunService {
             Run run = new Run(runId, key, contracts.initialState(), assignee, tier, budget, 0, 0,
                     contracts.version(), AuditChain.GENESIS_DIGEST, 0, now, now);
             RunRepository.insert(connection, run);
+            if (capabilities != null) {
+                capabilities.store(connection, runId, now);
+            }
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("dispatch_id", dispatchId);
             payload.put("source", source);
@@ -87,13 +92,18 @@ public final class RunService {
             payload.put("capability_tier", tier);
             payload.put("budget_micro_usd", budget);
             payload.put("priority", priority);
+            payload.put("capabilities", capabilities == null ? "unrestricted" : capabilities.view());
             AuditChain.append(connection, runId, "created", payload);
             return createResponse(RunRepository.findById(connection, runId).orElse(run), true);
         });
     }
 
     public Map<String, Object> get(String runId) {
-        return db.tx(connection -> requireRun(connection, runId).view());
+        return db.tx(connection -> {
+            Map<String, Object> view = requireRun(connection, runId).view();
+            RunCapabilities.load(connection, runId).ifPresent(caps -> view.put("capabilities", caps.view()));
+            return view;
+        });
     }
 
     public Map<String, Object> start(String runId, Map<String, Object> body) {
@@ -112,6 +122,10 @@ public final class RunService {
             if (!"created".equals(run.status())) {
                 throw illegalTransition(run, "running");
             }
+            RunCapabilities capabilities = RunCapabilities.load(connection, runId).orElse(null);
+            List<String> allowedTools = capabilities == null
+                    ? contracts.allowedTools(run.capabilityTier())
+                    : capabilities.filterAllowed(contracts.allowedTools(run.capabilityTier()));
             long reserve = Json.longValue(body, "reserve_micro_usd", run.remaining());
             if (reserve < 0) {
                 throw new ApiException(400, "invalid_amount", "reserve_micro_usd must be >= 0");
@@ -120,7 +134,7 @@ public final class RunService {
             RunRepository.updateStatus(connection, runId, "running", Time.now());
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("reserve_micro_usd", reserve);
-            payload.put("allowed_tools", contracts.allowedTools(run.capabilityTier()));
+            payload.put("allowed_tools", allowedTools);
             AuditChain.append(connection, runId, "started", payload);
             Map<String, Object> budget = new LinkedHashMap<>();
             budget.put("limit", run.budgetMicroUsd());
@@ -129,7 +143,7 @@ public final class RunService {
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("run_id", runId);
             response.put("status", "running");
-            response.put("allowed_tools", contracts.allowedTools(run.capabilityTier()));
+            response.put("allowed_tools", allowedTools);
             response.put("budget", budget);
             IdempotencyStore.put(connection, scope, key, response);
             return response;
