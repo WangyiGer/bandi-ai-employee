@@ -1,22 +1,22 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.7` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-12 工作区完成 P0 硬化（审批改参、run 级能力声明、不可信输入外发闸、最小 trace）并重新打包（Python 341 / Maven 109）；`var/releases/bandi-v1.0.0-rc.7.zip` 是当前代码的候选包，RC.6 及更早包不再代表当前代码。
+> 当前是 `v1.0.0-rc.8` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 2026-12-12 工作区完成 P0 硬化（审批改参、run 级能力声明、不可信输入外发闸、最小 trace）与 P1 成本硬闸（日/月/agent 日预算）并重新打包（Python 341 / Maven 115）；`var/releases/bandi-v1.0.0-rc.8.zip` 是当前代码的候选包，RC.7 及更早包不再代表当前代码。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.7.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.7/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.7/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.7/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.7/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 341 pytest / 109 Maven / 门禁 8/8 / P0 硬化 e2e |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.8.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.8/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.8/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.8/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.8/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 341 pytest / 115 Maven / 门禁 8/8 / P0 硬化 + P1 成本闸 e2e |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.7 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3:4b` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.8 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3:4b` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
 
-RC.7 内容：在 RC.6 基础上落地 P0 四项运营能力：审批 `edited_args` 改参再批准并重算 digest；`POST /runs` 的 `capabilities`（工具白名单/读写根/workspace/egress）fail closed；ack `untrusted=true` 标脏 run 后外发强制审批；`TraceRecorder` 输出 `var/traces/*.jsonl` 并新增 `GET /api/tasks/{id}/trace`。真实 HTTP e2e 覆盖改参 200/旧参 409、根外 403、未声明工具 403、egress 403、taint 202 后审批 200；Python 341、Maven 109、门禁 8/8。
+RC.8 内容：在 RC.7 基础上新增成本硬闸：M1 `SpendCaps` 支持日/月/agent 日预算，`POST /runs` 落库前按“已 charge + 在途剩余授权 + 新预算”校验，超限 `409 budget_cap_exceeded`，`/health.budget_caps` 回显；真 jar 端口 18094 已验证日闸 409。同时保留 RC.7 的 P0 四项：审批 `edited_args` 改参再批准并重算 digest；`POST /runs` 的 `capabilities`（工具白名单/读写根/workspace/egress）fail closed；ack `untrusted=true` 标脏 run 后外发强制审批；`TraceRecorder` 输出 `var/traces/*.jsonl` 与 `GET /api/tasks/{id}/trace`。Python 341、Maven 115、门禁 8/8。
 
 RC.5 内容：在 RC.4 安全加固基础上，强制 M1 Bearer token、调度器真实 AgentWorker、审批恢复、事件去重单实例锁、预算一致性、`fs.read` 分页、`http.get` 域名白名单与禁重定向、本地 Web 页面关闭自动退出（5 秒 pagehide + 90 秒心跳兜底，退出最多等 3 秒后强制结束），并修复中文 Windows 下 `taskkill` 本地化输出导致的解码异常。备份脚本新增排除规则，跳过 Chrome 配置、发布包、验收临时目录和 `autostart` token，避免只读 DB 或无关大文件拖垮备份。Java 89、Python 331、八步门禁 8/8；runtime 4/4、policy 5/5。
 
