@@ -124,6 +124,15 @@ public final class Db implements AutoCloseable {
                       PRIMARY KEY (scope, key)
                     )
                     """);
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS control_events (
+                      id INTEGER PRIMARY KEY AUTOINCREMENT,
+                      action TEXT NOT NULL,
+                      operator TEXT NOT NULL,
+                      reason TEXT,
+                      created_at TEXT NOT NULL
+                    )
+                    """);
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status)");
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_side_effects_status ON side_effects(run_id, attempt_status)");
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_approvals_run ON approvals(run_id, decision)");

@@ -4,6 +4,7 @@ import com.bandi.m1.audit.AuditChain;
 import com.bandi.m1.budget.BudgetService;
 import com.bandi.m1.contract.Contracts;
 import com.bandi.m1.contract.Json;
+import com.bandi.m1.control.HaltService;
 import com.bandi.m1.http.ApiException;
 import com.bandi.m1.sideeffect.SideEffectService;
 import com.bandi.m1.store.Db;
@@ -22,10 +23,21 @@ import java.util.Optional;
 public final class RunService {
     private final Db db;
     private final Contracts contracts;
+    private final HaltService halt;
 
     public RunService(Db db, Contracts contracts) {
+        this(db, contracts, new HaltService(db));
+    }
+
+    public RunService(Db db, Contracts contracts, HaltService halt) {
         this.db = db;
         this.contracts = contracts;
+        this.halt = halt;
+    }
+
+    /** HTTP 层与测试共用同一个停止权实例，避免两个开关读同一张表却各自为政。 */
+    public HaltService halt() {
+        return halt;
     }
 
     public Map<String, Object> create(Map<String, Object> body) {
@@ -59,6 +71,10 @@ public final class RunService {
             if (existing.isPresent()) {
                 return createResponse(existing.get(), false);
             }
+            if (halt.isHalted(connection)) {
+                throw new ApiException(409, "halted",
+                        "control plane is halted; resume before admitting new work");
+            }
             String now = Time.now();
             String runId = Ids.runId();
             Run run = new Run(runId, key, contracts.initialState(), assignee, tier, budget, 0, 0,
@@ -87,6 +103,10 @@ public final class RunService {
             Optional<Map<String, Object>> stored = IdempotencyStore.get(connection, scope, key);
             if (stored.isPresent()) {
                 return stored.get();
+            }
+            if (halt.isHalted(connection)) {
+                throw new ApiException(409, "halted",
+                        "control plane is halted; resume before starting runs");
             }
             Run run = requireRun(connection, runId);
             if (!"created".equals(run.status())) {
@@ -123,6 +143,10 @@ public final class RunService {
             Optional<Map<String, Object>> stored = IdempotencyStore.get(connection, scope, key);
             if (stored.isPresent()) {
                 return stored.get();
+            }
+            if (halt.isHalted(connection)) {
+                throw new ApiException(409, "halted",
+                        "control plane is halted; resume the control plane before resuming runs");
             }
             Run run = requireRun(connection, runId);
             if (contracts.isTerminal(run.status())) {

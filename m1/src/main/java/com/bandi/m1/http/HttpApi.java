@@ -4,6 +4,7 @@ import com.bandi.m1.approval.ApprovalService;
 import com.bandi.m1.contract.Contracts;
 import com.bandi.m1.contract.Json;
 import com.bandi.m1.contract.JsonCanon;
+import com.bandi.m1.control.HaltService;
 import com.bandi.m1.policy.ToolPolicy;
 import com.bandi.m1.run.RunService;
 import com.bandi.m1.util.Time;
@@ -33,6 +34,7 @@ public final class HttpApi {
     private final ToolPolicy toolPolicy;
     private final ApprovalService approvals;
     private final Contracts contracts;
+    private final HaltService halt;
     private final String bearerToken;
     private HttpServer server;
     private final ExecutorService executor = Executors.newFixedThreadPool(8);
@@ -49,6 +51,7 @@ public final class HttpApi {
         this.toolPolicy = toolPolicy;
         this.approvals = approvals;
         this.contracts = contracts;
+        this.halt = runs.halt();
         this.bearerToken = bearerToken == null ? "" : bearerToken.trim();
     }
 
@@ -116,6 +119,7 @@ public final class HttpApi {
             payload.put("status", "ok");
             payload.put("contract_version", contracts.version());
             payload.put("time", Time.now());
+            payload.put("halted", halt.status().get("halted"));
             return new Route(200, payload);
         }
         if ("GET".equals(method) && "/".equals(path)) {
@@ -123,8 +127,20 @@ public final class HttpApi {
             payload.put("service", "bandi-m1");
             payload.put("contract_version", contracts.version());
             payload.put("docs", List.of("POST /runs", "GET /runs/{id}", "POST /runs/{id}/start",
-                    "POST /runs/{id}/resume", "POST /runs/{id}/finish", "POST /runs/{id}/tool-calls"));
+                    "POST /runs/{id}/resume", "POST /runs/{id}/finish", "POST /runs/{id}/tool-calls",
+                    "POST /admin/halt", "POST /admin/resume", "GET /admin/halt"));
             return new Route(200, payload);
+        }
+        if (parts.length == 3 && "admin".equals(parts[1])) {
+            if ("halt".equals(parts[2]) && "POST".equals(method)) {
+                return new Route(200, halt.halt(body));
+            }
+            if ("halt".equals(parts[2]) && "GET".equals(method)) {
+                return new Route(200, halt.status());
+            }
+            if ("resume".equals(parts[2]) && "POST".equals(method)) {
+                return new Route(200, halt.resume(body));
+            }
         }
         if (parts.length >= 2 && "runs".equals(parts[1])) {
             if (parts.length == 2 && "POST".equals(method)) {

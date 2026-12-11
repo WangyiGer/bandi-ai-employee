@@ -5,6 +5,7 @@ import com.bandi.m1.audit.AuditChain;
 import com.bandi.m1.contract.Contracts;
 import com.bandi.m1.contract.Json;
 import com.bandi.m1.contract.JsonCanon;
+import com.bandi.m1.control.HaltService;
 import com.bandi.m1.http.ApiException;
 import com.bandi.m1.run.Run;
 import com.bandi.m1.run.RunRepository;
@@ -24,15 +25,25 @@ public final class ToolPolicy {
     private final Db db;
     private final Contracts contracts;
     private final ApprovalService approvals;
+    private final HaltService halt;
 
     public ToolPolicy(Db db, Contracts contracts, ApprovalService approvals) {
+        this(db, contracts, approvals, new HaltService(db));
+    }
+
+    public ToolPolicy(Db db, Contracts contracts, ApprovalService approvals, HaltService halt) {
         this.db = db;
         this.contracts = contracts;
         this.approvals = approvals;
+        this.halt = halt;
     }
 
     public Map<String, Object> request(String runId, Map<String, Object> body) {
         return db.tx(connection -> {
+            if (halt.isHalted(connection)) {
+                throw new ApiException(409, "halted",
+                        "control plane is halted; no new tool calls are admitted");
+            }
             Run run = requireRun(connection, runId);
             String tool = requireText(body, "tool");
             String approvalId = optionalText(body, "approval_id");

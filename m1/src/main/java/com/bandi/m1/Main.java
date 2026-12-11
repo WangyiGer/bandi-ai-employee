@@ -2,6 +2,7 @@ package com.bandi.m1;
 
 import com.bandi.m1.approval.ApprovalService;
 import com.bandi.m1.contract.Contracts;
+import com.bandi.m1.control.HaltService;
 import com.bandi.m1.http.HttpApi;
 import com.bandi.m1.policy.ToolPolicy;
 import com.bandi.m1.run.RunService;
@@ -31,9 +32,10 @@ public final class Main {
 
         Contracts contracts = Contracts.load(contractRoot);
         Db db = new Db(data.resolve("m1.db"));
-        RunService runs = new RunService(db, contracts);
+        HaltService halt = new HaltService(db);
+        RunService runs = new RunService(db, contracts, halt);
         ApprovalService approvals = new ApprovalService(db, contracts);
-        ToolPolicy toolPolicy = new ToolPolicy(db, contracts, approvals);
+        ToolPolicy toolPolicy = new ToolPolicy(db, contracts, approvals, halt);
         HttpApi api = new HttpApi(port, runs, toolPolicy, approvals, contracts, bearerToken);
         api.start();
         System.out.println("M1 listening on http://127.0.0.1:" + api.port()

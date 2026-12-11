@@ -174,4 +174,24 @@ class HttpApiTest {
         assertEquals(200, response.statusCode());
         assertEquals(true, body(response).get("ok"));
     }
+
+    @Test
+    void adminHaltBlocksNewRunsAndResumeRestoresThem() throws Exception {
+        HttpResponse<String> halted = post("/admin/halt",
+                Map.of("operator", "ou_owner_01", "reason", "drill"));
+        assertEquals(200, halted.statusCode());
+        Map<String, Object> haltedState = Json.asObject(body(halted).get("state"));
+        assertEquals(true, haltedState.get("halted"));
+        assertEquals("ou_owner_01", haltedState.get("operator"));
+        assertEquals(true, body(get("/health")).get("halted"));
+
+        HttpResponse<String> rejected = post("/runs", TestSupport.createBody("http-halt-0001"));
+        assertEquals(409, rejected.statusCode());
+        assertEquals("halted", body(rejected).get("error"));
+
+        HttpResponse<String> resumed = post("/admin/resume", Map.of("operator", "ou_owner_01"));
+        assertEquals(200, resumed.statusCode());
+        assertEquals(false, Json.asObject(body(resumed).get("state")).get("halted"));
+        assertEquals(201, post("/runs", TestSupport.createBody("http-halt-0002")).statusCode());
+    }
 }
