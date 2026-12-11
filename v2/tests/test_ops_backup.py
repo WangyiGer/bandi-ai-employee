@@ -40,3 +40,31 @@ def test_backup_tree_rejects_destination_inside_source(tmp_path):
     source.mkdir()
     with pytest.raises(ValueError, match="outside source"):
         backup_tree(source, source / "backup")
+
+
+def test_backup_tree_skips_excluded_paths(tmp_path):
+    source = tmp_path / "source"
+    (source / "m1").mkdir(parents=True)
+    kept = source / "m1" / "m1.db"
+    conn = sqlite3.connect(str(kept))
+    conn.execute("CREATE TABLE runs (id TEXT)")
+    conn.commit()
+    conn.close()
+
+    (source / "local-web" / "chrome").mkdir(parents=True)
+    skipped_db = source / "local-web" / "chrome" / "cache.db"
+    conn = sqlite3.connect(str(skipped_db))
+    conn.execute("CREATE TABLE cache (id INTEGER)")
+    conn.commit()
+    conn.close()
+    (source / "release-smoke").mkdir()
+    (source / "release-smoke" / "artifact.bin").write_bytes(b"x")
+
+    destination = tmp_path / "backup"
+    result = backup_tree(source, destination, excludes=["local-web", "release-smoke"])
+
+    assert result["databases"] == ["m1/m1.db"]
+    assert (destination / "m1" / "m1.db").exists()
+    assert not (destination / "local-web").exists()
+    assert not (destination / "release-smoke").exists()
+    assert result["excludes"] == ["local-web", "release-smoke"]

@@ -122,8 +122,10 @@ python -m bandi.ops deadletter replay --id 1
 # 中断恢复
 python -m bandi.ops recover
 
-# 备份（建议先停服务；在线备份用 sqlite3 .backup）
+# 备份（Destination 必须在 var 外；默认排除 local-web/releases/verify/autostart 等测试与发布产物）
 .\tools\backup.ps1 -Destination D:\backup\bandi
+# 需要额外排除时重复传 -Exclude，例如：
+.\tools\backup.ps1 -Destination D:\backup\bandi -Exclude 'selfdev*' -Exclude 'custom-cache'
 ```
 
 回滚：`git revert --no-edit <commit>`；数据回滚见 `docs/ROLLBACK.md`。

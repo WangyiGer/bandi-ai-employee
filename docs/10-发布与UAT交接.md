@@ -2,7 +2,7 @@
 
 > 工程署名：WangyiGer
 > 当前是 `v1.0.0-rc.5` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-09 工作区已完成 P0/P1 升级并重新打包（Python 330 / Maven 89）；`var/releases/bandi-v1.0.0-rc.5.zip` 是当前代码的候选包，RC.4 及更早包不再代表当前代码。
+> 2026-12-11 工作区已完成 P0/P1 升级、备份排除规则收紧并重新打包（Python 331 / Maven 89）；`var/releases/bandi-v1.0.0-rc.5.zip` 是当前代码的候选包，RC.4 及更早包不再代表当前代码。
 
 ## 1. 当前可交付物
 
@@ -12,11 +12,11 @@
 | M1 jar | `var/releases/v1.0.0-rc.5/m1.jar` | JDK 17；SHA-256 见 `release.json` |
 | 源码包 | `var/releases/v1.0.0-rc.5/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
 | 候选清单 | `var/releases/v1.0.0-rc.5/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 330 pytest / 89 Maven / 门禁 8/8 / 取消与安全 UAT |
+| 验收记录 | `docs/07-验收记录.md` | 331 pytest / 89 Maven / 门禁 8/8 / 取消与安全 UAT |
 
 候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.5 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3:4b` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
 
-RC.5 内容：在 RC.4 安全加固基础上，强制 M1 Bearer token、调度器真实 AgentWorker、审批恢复、事件去重单实例锁、预算一致性、`fs.read` 分页、`http.get` 域名白名单与禁重定向、本地 Web 页面关闭自动退出（5 秒 pagehide + 90 秒心跳兜底，退出最多等 3 秒后强制结束），并修复中文 Windows 下 `taskkill` 本地化输出导致的解码异常。Java 89、Python 330、八步门禁 8/8；runtime 4/4、policy 5/5。
+RC.5 内容：在 RC.4 安全加固基础上，强制 M1 Bearer token、调度器真实 AgentWorker、审批恢复、事件去重单实例锁、预算一致性、`fs.read` 分页、`http.get` 域名白名单与禁重定向、本地 Web 页面关闭自动退出（5 秒 pagehide + 90 秒心跳兜底，退出最多等 3 秒后强制结束），并修复中文 Windows 下 `taskkill` 本地化输出导致的解码异常。备份脚本新增排除规则，跳过 Chrome 配置、发布包、验收临时目录和 `autostart` token，避免只读 DB 或无关大文件拖垮备份。Java 89、Python 331、八步门禁 8/8；runtime 4/4、policy 5/5。
 
 RC.4 内容：在 RC.3 的运行中取消基础上，新增 M1 可选 Bearer 鉴权、V2 客户端自动附加 token、本地 Web 跨站写请求 Origin 防护，以及 rc.4 jar 优先的自启动/启动脚本回退。Java 89、Python 309、八步门禁 8/8；真实 M1 token 冒烟和跨站 403 回归已通过。
 
@@ -177,11 +177,11 @@ python -m bandi.feishu.service
 
 ### U7 备份与恢复
 
-1. 在 M1 与 Web 运行中执行包内 `tools/backup.ps1`。
-2. 解压备份，对全部 `.db` 执行 `PRAGMA integrity_check`。
-3. 用恢复数据启动 M1，检查已知 run 与 `/audit` 链。
+1. 在 M1 与 Web 运行中执行包内 `tools/backup.ps1`；默认会排除 `local-web`、`releases`、`verify`、`smoke-release*`、`backups`、`delivery`、`ui-pagination`、`autostart` 等测试/发布产物。`-Destination` 必须放在 `var` 外。
+2. 解压备份，对全部 `.db` 执行 `PRAGMA integrity_check`；确认备份内没有 `autostart/m1-token.txt`。
+3. 用恢复数据启动 M1，检查已知 run 与 `/audit` 链；恢复环境没有 token 文件，必须重新设置 `BANDI_M1_TOKEN`。
 
-通过标准：全部 DB `ok`；已知 run 状态不变；审计 `ok=true`、`first_bad_seq=null`。
+通过标准：全部 DB `ok`；已知 run 状态不变；审计 `ok=true`、`first_bad_seq=null`；备份中无 `autostart` token。
 
 ### Agent 危险审批补充回归
 

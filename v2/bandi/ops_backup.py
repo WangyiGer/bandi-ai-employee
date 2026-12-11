@@ -6,10 +6,23 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
+import os
 import shutil
 import sqlite3
 from pathlib import Path
+
+
+def _excluded(relative: Path, patterns: list[str]) -> bool:
+    """按路径片段或相对路径匹配排除项，避免备份浏览器缓存/测试产物。"""
+    text = relative.as_posix()
+    for pattern in patterns:
+        if any(fnmatch.fnmatch(part, pattern) for part in relative.parts):
+            return True
+        if fnmatch.fnmatch(text, pattern):
+            return True
+    return False
 
 
 def _backup_db(source: Path, target: Path) -> None:
@@ -26,7 +39,8 @@ def _backup_db(source: Path, target: Path) -> None:
         src.close()
 
 
-def backup_tree(source: str | Path, destination: str | Path) -> dict:
+def backup_tree(source: str | Path, destination: str | Path,
+                excludes: list[str] | None = None) -> dict:
     source_path = Path(source).resolve()
     destination_path = Path(destination).resolve()
     if not source_path.is_dir():
@@ -36,28 +50,44 @@ def backup_tree(source: str | Path, destination: str | Path) -> dict:
     if destination_path.exists() and any(destination_path.iterdir()):
         raise ValueError(f"destination is not empty: {destination_path}")
     destination_path.mkdir(parents=True, exist_ok=True)
+    patterns = [item.strip() for item in (excludes or []) if item.strip()]
 
     files: list[str] = []
     databases: list[str] = []
-    for path in sorted(source_path.rglob("*")):
-        if not path.is_file():
-            continue
-        if path.name.endswith(("-wal", "-shm", "-journal")):
-            continue
-        relative = path.relative_to(source_path)
-        target = destination_path / relative
-        if path.suffix == ".db":
-            _backup_db(path, target)
-            databases.append(relative.as_posix())
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
-            files.append(relative.as_posix())
+    skipped = 0
+    for current, dirs, names in os.walk(source_path):
+        current_path = Path(current)
+        relative_dir = current_path.relative_to(source_path)
+        dirs[:] = sorted(
+            name for name in dirs
+            if not _excluded(relative_dir / name, patterns)
+        )
+        for name in sorted(names):
+            path = current_path / name
+            relative = path.relative_to(source_path)
+            if _excluded(relative, patterns):
+                skipped += 1
+                continue
+            if path.name.endswith(("-wal", "-shm", "-journal")):
+                continue
+            target = destination_path / relative
+            if path.suffix == ".db":
+                try:
+                    _backup_db(path, target)
+                except sqlite3.Error as exc:
+                    raise RuntimeError(f"backup failed for {relative}: {exc}") from exc
+                databases.append(relative.as_posix())
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, target)
+                files.append(relative.as_posix())
     return {
         "source": str(source_path),
         "destination": str(destination_path),
         "databases": databases,
         "files": len(files),
+        "skipped": skipped,
+        "excludes": patterns,
     }
 
 
@@ -65,8 +95,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bandi-ops-backup")
     parser.add_argument("--source", required=True)
     parser.add_argument("--destination", required=True)
+    parser.add_argument("--exclude", action="append", default=[],
+                        help="排除的路径片段或相对路径，可重复")
     args = parser.parse_args(argv)
-    result = backup_tree(args.source, args.destination)
+    result = backup_tree(args.source, args.destination, excludes=args.exclude)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
