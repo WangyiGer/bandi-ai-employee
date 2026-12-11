@@ -265,7 +265,7 @@ python -m bandi.selfdev develop `
 
 这些不是“漏做”，是为了在当前机器上可复现而做的显式取舍：
 
-1. **Java 17 替代 Java 21**：本机只有 JDK 17，`pom.xml` 用 `release 17`；Maven 构建与 115 条测试全绿。
+1. **Java 17 替代 Java 21**：本机只有 JDK 17，`pom.xml` 用 `release 17`；Maven 构建与 119 条测试全绿。
 2. **12 条合法边替代文档的 9 条**：否则 `degraded`、`outcome_unknown -> cancelled` 与运行中取消不可达。
 3. **`GET /runs` 故意 404**：不返回空列表，避免调用方把“没查到”当“没有任务”导致重复执行。
 4. **Tauri -> tkinter 只读控制台**：环境没有 Rust 工具链；保留“只读、无写入口”的语义。
@@ -278,8 +278,8 @@ python -m bandi.selfdev develop `
 
 | 项 | 结果 |
 |---|---|
-| Java JUnit | 115 tests, 0 failures, 0 errors |
-| Python pytest | 341 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出、备份排除规则、M1 停止权与本地 Web 停机门、审批改参、run 级能力声明、不可信输入外发闸、最小 GenAI trace 与日/月/agent 预算硬闸） |
+| Java JUnit | 119 tests, 0 failures, 0 errors |
+| Python pytest | 341 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出、备份排除规则、M1 停止权与本地 Web 停机门、审批改参、run 级能力声明、不可信输入外发闸、最小 GenAI trace、日/月/agent 预算硬闸与双人审批） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |
@@ -301,3 +301,4 @@ python -m bandi.selfdev develop `
 - [能力声明与证据分级](docs/12-能力声明与证据分级.md)
 - [互联网实践参考](docs/13-互联网实践参考.md)
 - [回滚手册](docs/ROLLBACK.md)
+

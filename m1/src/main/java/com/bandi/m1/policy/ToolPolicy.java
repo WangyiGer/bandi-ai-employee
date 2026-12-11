@@ -152,6 +152,10 @@ public final class ToolPolicy {
                 response.put("tool", tool);
                 response.put("approval_id", newApprovalId);
                 response.put("run_status", "waiting_approval");
+                approvals.get(connection, newApprovalId).ifPresent(created -> {
+                    response.put("approval_level", created.get("approval_level"));
+                    response.put("required_approvals", created.get("required_approvals"));
+                });
                 if (taintEscalation) {
                     response.put("reason", "run_tainted_egress");
                 }
@@ -251,6 +255,12 @@ public final class ToolPolicy {
         response.put("tool", tool);
         response.put("approval_id", pending.get("approval_id"));
         response.put("run_status", "waiting_approval");
+        if (pending.get("approval_level") != null) {
+            response.put("approval_level", pending.get("approval_level"));
+        }
+        if (pending.get("required_approvals") != null) {
+            response.put("required_approvals", pending.get("required_approvals"));
+        }
         return response;
     }
 
