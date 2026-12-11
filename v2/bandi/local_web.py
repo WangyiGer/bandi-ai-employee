@@ -359,6 +359,8 @@ class LocalTaskService:
         text = str(task or "").strip()
         if not text:
             raise ValueError("task is required")
+        if self._halt_state_best_effort():
+            raise TaskStateError("control plane is halted; resume before submitting tasks")
         if len(text) > MAX_TASK_CHARS:
             raise ValueError(f"task exceeds {MAX_TASK_CHARS} chars")
         mode = str(mode or "task")
@@ -770,9 +772,24 @@ class LocalTaskService:
         degraded = not dependencies["model_ready"] or dependencies["m1_ready"] is False
         return {"status": "degraded" if degraded else "ok", "mode": "local",
                 "model": self.model, "provider": self.provider_name,
-                "m1_mode": self.m1_mode,
+                "m1_mode": self.m1_mode, "halted": self._halt_state_best_effort(),
                 "service": "bandi-local-web", "recovered": self.recovery.get("count", 0),
                 **dependencies, **self._feishu_status()}
+
+    def _halt_state_best_effort(self) -> bool:
+        try:
+            return bool(self.client.halt_state().get("halted"))
+        except Exception:  # noqa: BLE001 - 健康检查不因停止权探测失败而整体失败
+            return False
+
+    def halt_state(self) -> dict:
+        return self.client.halt_state()
+
+    def halt(self, operator: str, reason: str = "") -> dict:
+        return self.client.halt(operator, reason)
+
+    def resume(self, operator: str) -> dict:
+        return self.client.resume(operator)
 
     def close(self, timeout: float | None = 30.0) -> None:
         deadline = None if timeout is None else time.monotonic() + timeout
@@ -845,6 +862,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if path == "/api/health":
             return self._json(200, self.service.health())
+        if path == "/api/halt":
+            return self._json(200, self.service.halt_state())
         if path == "/api/progress":
             return self._json(200, build_progress())
         if path == "/api/tasks":
@@ -889,6 +908,13 @@ class Handler(BaseHTTPRequestHandler):
                 if monitor is not None:
                     monitor.leave()
                 return self._json(200, {"ok": True})
+            if path == "/api/halt":
+                return self._json(200, self.service.halt(
+                    str(body.get("operator") or "local-web"),
+                    str(body.get("reason") or "")))
+            if path == "/api/resume":
+                return self._json(200, self.service.resume(
+                    str(body.get("operator") or "local-web")))
             if path == "/api/tasks":
                 record = self.service.submit(
                     str(body.get("task") or ""),

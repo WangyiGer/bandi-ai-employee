@@ -144,6 +144,8 @@ class Scheduler:
     # ---------- 对外入口 ----------
 
     def tick(self) -> int:
+        if self._halted():
+            return 0
         claimed: list[tuple[Any, int]] = []
         with self._lock:
             while len(self._active) < self.pool_size:
@@ -187,6 +189,30 @@ class Scheduler:
     def close(self, *, wait: bool = True) -> None:
         self._pool.shutdown(wait=wait)
         self.pending.close()
+
+    # ---------- 全局停止权 ----------
+
+    def halt_state(self) -> dict[str, Any]:
+        probe = getattr(self.client, "halt_state", None)
+        if not callable(probe):
+            return {"halted": False}
+        return probe()
+
+    def halt(self, operator: str, reason: str = "") -> dict[str, Any]:
+        return self.client.halt(operator, reason)
+
+    def resume(self, operator: str) -> dict[str, Any]:
+        return self.client.resume(operator)
+
+    def _halted(self) -> bool:
+        """停机时不再从队列认领新派单；认领失败的探测不阻断调度。
+
+        真正的准入由 M1 兜底：即使这里探测不到，create/start/tool-calls 仍会 409。
+        """
+        try:
+            return bool(self.halt_state().get("halted"))
+        except Exception:  # noqa: BLE001 - 探测失败不应让整个调度器停摆
+            return False
 
     def run_until_idle(self, max_rounds: int = 20) -> int:
         total = 0

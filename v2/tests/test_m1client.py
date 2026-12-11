@@ -141,3 +141,22 @@ def test_run_id_is_url_quoted(server):
     base, handler = server
     handler.routes[("GET", "/runs/run/with%20space")] = (200, {"run_id": "run/with space"})
     assert HttpM1Client(base).get_run("run/with space")["run_id"] == "run/with space"
+
+
+def test_halt_resume_and_state(server):
+    base, handler = server
+    handler.routes[("POST", "/admin/halt")] = (
+        200, {"changed": True, "state": {"halted": True, "operator": "ou_owner_01"}})
+    handler.routes[("POST", "/admin/resume")] = (
+        200, {"changed": True, "state": {"halted": False, "operator": "ou_owner_01"}})
+    handler.routes[("GET", "/admin/halt")] = (200, {"halted": True, "events": 1})
+
+    client = HttpM1Client(base_url=base, token="secret-token")
+    assert client.halt("ou_owner_01", "drill")["state"]["halted"] is True
+    assert client.resume("ou_owner_01")["state"]["halted"] is False
+    assert client.halt_state()["events"] == 1
+
+    posts = [item for item in handler.captured if item[0] == "POST"]
+    assert posts[0] == ("POST", "/admin/halt", {"operator": "ou_owner_01", "reason": "drill"})
+    assert posts[1] == ("POST", "/admin/resume", {"operator": "ou_owner_01"})
+    assert handler.last_headers.get("Authorization") == "Bearer secret-token"

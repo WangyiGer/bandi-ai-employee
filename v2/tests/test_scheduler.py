@@ -224,3 +224,17 @@ def test_recover_terminal_running_marks_done(tmp_path):
     result = scheduler.recover_interrupted()
     assert result["recovered"][0]["result"] == "done"
     assert queue.find(dispatch.dispatch_id)["_queue"]["status"] == "done"
+
+
+def test_halt_stops_claiming_and_resume_restores(tmp_path):
+    scheduler, queue, client, store, transport, pending = build(tmp_path)
+    dispatch = from_text("修复登录页", source="verify")
+    queue.submit(dispatch)
+
+    client.halt("ou_owner_01", "drill")
+    assert scheduler.tick() == 0
+    assert queue.find(dispatch.dispatch_id)["_queue"]["status"] not in ("done", "dead")
+
+    client.resume("ou_owner_01")
+    assert scheduler.tick() == 1
+    assert queue.find(dispatch.dispatch_id)["_queue"]["status"] == "done"

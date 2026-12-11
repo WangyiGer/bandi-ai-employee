@@ -61,6 +61,17 @@ class HttpM1Client:
     def health(self) -> dict:
         return self._request("GET", "/health")[1]
 
+    def halt(self, operator: str, reason: str = "") -> dict:
+        """全局停止权：只冻结新工作，不会取消在途 run。"""
+        return self._request("POST", "/admin/halt",
+                             {"operator": operator, "reason": reason})[1]
+
+    def resume(self, operator: str) -> dict:
+        return self._request("POST", "/admin/resume", {"operator": operator})[1]
+
+    def halt_state(self) -> dict:
+        return self._request("GET", "/admin/halt")[1]
+
     def create_run(self, idempotency_key: str, dispatch_id: str, assignee: str,
                    capability_tier: int, budget_micro_usd: int,
                    contract_version: str | None = None, source: str | None = None,
@@ -174,6 +185,7 @@ class StubM1Client:
         self.runs: dict[str, dict] = {}
         self.keys: dict[str, str] = {}
         self.approvals: dict[str, dict] = {}
+        self.control: dict = {"halted": False, "events": 0}
         self._seq = 0
 
     def _next(self, prefix: str) -> str:
@@ -183,12 +195,31 @@ class StubM1Client:
     def health(self) -> dict:
         return {"status": "ok", "contract_version": "v0.5.1", "mode": "stub"}
 
+    def halt(self, operator: str, reason: str = "") -> dict:
+        changed = not self.control.get("halted", False)
+        self.control = {"halted": True, "last_action": "halt", "operator": operator,
+                        "reason": reason, "since": "2026-12-05T00:00:00+08:00",
+                        "events": int(self.control.get("events") or 0) + (1 if changed else 0)}
+        return {"changed": changed, "state": dict(self.control)}
+
+    def resume(self, operator: str) -> dict:
+        changed = bool(self.control.get("halted", False))
+        self.control = {"halted": False, "last_action": "resume", "operator": operator,
+                        "reason": "", "since": "2026-12-05T00:00:00+08:00",
+                        "events": int(self.control.get("events") or 0) + (1 if changed else 0)}
+        return {"changed": changed, "state": dict(self.control)}
+
+    def halt_state(self) -> dict:
+        return dict(self.control)
+
     def create_run(self, idempotency_key: str, dispatch_id: str, assignee: str,
                    capability_tier: int, budget_micro_usd: int,
                    contract_version: str | None = None, source: str | None = None,
                    priority: int | None = None) -> dict:
         if not idempotency_key:
             raise LocalInputError("idempotency_key is required")
+        if self.control.get("halted"):
+            raise ConflictError("control plane is halted", status=409, code="halted")
         if idempotency_key in self.keys:
             run_id = self.keys[idempotency_key]
             return {"run_id": run_id, "status": self.runs[run_id]["status"],
@@ -218,6 +249,8 @@ class StubM1Client:
 
     def start_run(self, run_id: str, idempotency_key: str,
                   reserve_micro_usd: int | None = None) -> dict:
+        if self.control.get("halted"):
+            raise ConflictError("control plane is halted", status=409, code="halted")
         run = self.get_run(run_id)
         if run["status"] not in ("created", "paused"):
             raise ConflictError("illegal transition", status=409, code="illegal_transition")
@@ -259,6 +292,8 @@ class StubM1Client:
     def tool_call(self, run_id: str, tool: str, args: dict | None = None,
                   approval_id: str | None = None) -> dict:
         self.get_run(run_id)
+        if self.control.get("halted"):
+            raise ConflictError("control plane is halted", status=409, code="halted")
         if approval_id is None and tool in ("fs.delete", "shell.exec", "mail.send", "db.drop"):
             approval_id = self._next("apv")
             self.approvals[approval_id] = {"run_id": run_id, "decision": "pending"}

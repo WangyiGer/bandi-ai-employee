@@ -1266,3 +1266,44 @@ def test_stop_process_does_not_decode_localized_taskkill(monkeypatch):
     assert "capture_output" not in calls["kwargs"]
     assert calls["kwargs"]["stdout"] is local_web.subprocess.DEVNULL
     assert calls["kwargs"]["stderr"] is local_web.subprocess.DEVNULL
+
+
+def test_http_halt_and_resume_gate_submission(tmp_path):
+    service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        def post(path, payload):
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=3) as response:
+                    return response.status, json.loads(response.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read())
+
+        status, payload = post("/api/halt", {"operator": "ou_owner_01", "reason": "drill"})
+        assert status == 200 and payload["state"]["halted"] is True
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=3) as response:
+            assert json.loads(response.read())["halted"] is True
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/halt", timeout=3) as response:
+            assert json.loads(response.read())["halted"] is True
+
+        status, payload = post("/api/tasks", {"task": "halted work"})
+        assert status == 409 and "halted" in payload["error"]
+
+        status, _ = post("/api/resume", {"operator": "ou_owner_01"})
+        assert status == 200
+        status, payload = post("/api/tasks", {"task": "after resume"})
+        assert status == 202
+        wait_done(service, payload["id"])
+    finally:
+        server.shutdown()
+        server.server_close()
+        service.close()
