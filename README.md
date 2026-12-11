@@ -299,4 +299,5 @@ python -m bandi.selfdev develop `
 - [发布与 UAT 交接](docs/10-发布与UAT交接.md)
 - [代码审查报告](docs/11-代码审查报告-2026-12-08.md)
 - [能力声明与证据分级](docs/12-能力声明与证据分级.md)
+- [互联网实践参考](docs/13-互联网实践参考.md)
 - [回滚手册](docs/ROLLBACK.md)
