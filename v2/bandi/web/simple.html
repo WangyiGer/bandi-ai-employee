@@ -75,6 +75,19 @@
     .health.online .health-dot { background: var(--green); box-shadow: 0 0 0 4px rgba(94, 224, 173, .08); }
     .health.warn .health-dot { background: var(--gold); }
     .health.offline .health-dot { background: var(--red); }
+    .halt-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      min-height: 30px; padding: 0 10px;
+      border: 1px solid var(--line); border-radius: 99px;
+      color: var(--muted); background: rgba(255, 255, 255, .02);
+      font-size: 10px; white-space: nowrap; cursor: pointer;
+    }
+    .halt-btn:hover { color: var(--text); border-color: var(--line-strong); }
+    .halt-btn.halted {
+      color: var(--gold); border-color: rgba(232, 184, 95, .45);
+      background: rgba(232, 184, 95, .08);
+    }
+    .halt-btn:disabled { opacity: .55; cursor: default; }
     .icon-btn {
       width: 34px; height: 34px;
       display: grid; place-items: center;
@@ -416,6 +429,7 @@
       </a>
       <div class="top-actions">
         <span id="health" class="health" title="正在检查模型和 M1"><i class="health-dot"></i><span id="healthText">连接中…</span></span>
+        <button id="halt" class="halt-btn" type="button" aria-pressed="false" title="停止接收新任务；在途任务会继续跑完">停止派发</button>
         <button id="refresh" class="icon-btn" type="button" aria-label="刷新页面数据" title="刷新页面数据">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 11a8.1 8.1 0 0 0-14.9-4L3 10"/><path d="M3 5v5h5"/><path d="M4 13a8.1 8.1 0 0 0 14.9 4L21 14"/><path d="M21 19v-5h-5"/>
@@ -623,10 +637,32 @@
         const model = health.model || health.provider || "未配置";
         const m1 = health.m1_mode === "http" ? (health.m1_ready ? "M1 已连接" : "M1 不可达") : "M1 测试替身";
         node.title = `${model} · ${m1} · 飞书：${health.feishu_ready ? "已连接" : "未连接"}`;
+        if (typeof health.halted === "boolean") renderHalt(health.halted);
       } catch (error) {
         node.className = "health offline";
         $("healthText").textContent = "离线";
         node.title = "本地 Web 未响应";
+      }
+    }
+
+    function renderHalt(halted) {
+      const button = $("halt");
+      button.dataset.halted = halted ? "1" : "0";
+      button.setAttribute("aria-pressed", String(halted));
+      button.classList.toggle("halted", halted);
+      button.textContent = halted ? "恢复调度" : "停止派发";
+      button.title = halted
+        ? "已停止派发：新任务会被拒绝，在途任务仍会跑完；点这里恢复"
+        : "停止接收新任务；在途任务会继续跑完";
+    }
+
+    async function loadHalt() {
+      try {
+        const haltState = await api("/api/halt", { cache: "no-store" });
+        renderHalt(Boolean(haltState.halted));
+      } catch (error) {
+        renderHalt(false);
+        $("halt").title = "读取停止状态失败，点击后重试";
       }
     }
 
@@ -1095,14 +1131,40 @@
     $("refresh").addEventListener("click", async () => {
       const button = $("refresh");
       button.classList.add("spinning");
-      try { await Promise.allSettled([loadHealth(), loadProject(), loadHistory(), refreshCurrent()]); }
+      try { await Promise.allSettled([loadHealth(), loadHalt(), loadProject(), loadHistory(), refreshCurrent()]); }
       finally { setTimeout(() => button.classList.remove("spinning"), 450); }
     });
     $("copyPatch").addEventListener("click", copyPatch);
     $("showLastPatch").addEventListener("click", openLatestPatch);
 
+    $("halt").addEventListener("click", async () => {
+      const button = $("halt");
+      const halted = button.dataset.halted === "1";
+      button.disabled = true;
+      try {
+        const path = halted ? "/api/resume" : "/api/halt";
+        const payload = halted
+          ? { operator: "local-web" }
+          : { operator: "local-web", reason: "web button" };
+        const result = await api(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        renderHalt(Boolean(result.state && result.state.halted));
+        showToast(halted ? "已恢复派发" : "已停止派发，在途任务会跑完", "ok");
+        loadHealth();
+      } catch (error) {
+        showToast(`操作失败：${error.message}`, "err");
+        await loadHalt();
+      } finally {
+        button.disabled = false;
+      }
+    });
+
     setMode("task");
     loadHealth();
+    loadHalt();
     loadProject();
     loadHistory();
     state.healthTimer = setInterval(loadHealth, 15000);

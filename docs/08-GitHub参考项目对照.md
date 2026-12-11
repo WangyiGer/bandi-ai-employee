@@ -300,7 +300,7 @@ python -m pytest -q
 | 策略只能收紧 | AEGIS `strictest()` | M1 单层判定 | 缺多层策略取最严的结构性保证 | P2 |
 | fail-safe 默认 | Cordum `default_decision: deny`；AF4J `rejectUngovernedTools` | M1 依赖 `tools.json` | 缺显式默认拒绝 | P1 |
 | 预算层级 | AEGIS 日/月/agent/session；AF4J hierarchical reserve | M1 仅 per-run + reserve | 缺日/月/agent 上限与并发 reservation 上限 | P1 |
-| 停止权 | AEGIS kill switch；第 1 轮 Connector Cease | M1 仅 per-run cancel | 缺全局 halt / agent 级 revoke | P2 |
+| 停止权 | AEGIS kill switch；Connector Cease | M1 全局 halt（`/admin/halt`，落库、进程重开仍生效、幂等）；V2 调度器 `tick()` 与本地 Web 已接（`/api/halt` + 页面按钮）；agent 级吊销仍无 | agent 级吊销 | 已闭合（M1 + V2 入口，2026-12-12） |
 | 运行中接管 | AF4J `exclusiveResume` + in-doubt takeover | M1 running 重启→failed/`outcome_unknown` | 语义接近；缺"双 worker 抢同一 run"的原子拒绝测试 | P1 |
 | 重试按原因 | AF4J reason-aware retry | V2 只有人工 retry | 缺 transient 自动重试 vs permanent 不重试 | P2 |
 | 审批证据呈现 | AEGIS evidence-first hold | Web 审批卡展示 args JSON | 缺"请求原文 + 被读片段 + 归因值 + 人话理由" | P2 |
@@ -315,7 +315,7 @@ python -m pytest -q
 4. **预算层级**：M1 增加日/agent 上限配置（默认关闭），拒绝路径先行；reservation 并发上限单独测。
 5. **exclusiveResume / takeover**：M1 已有 run 唯一性；补"两个 worker 同时 `start` 同一 run"的原子拒绝测试，并把失败口径写成 `in_doubt → 需人工接管`。
 6. **decision receipt（本地版）**：先做 HMAC/Ed25519 收据，worker 执行前验证；不引入 Merkle，不做对外证明。
-7. **kill switch**：全局 halt 标志 + 拒绝新 run；保留现有 per-run cancel。
+7. **kill switch**：~~全局 halt 标志 + 拒绝新 run~~ **已交付**（2026-12-12）：`HaltService` + `/admin/halt`，只冻结新工作、存量可平账；V2 调度器与本地 Web（含页面按钮）已接；agent 级吊销仍待做。
 
 **暂不引入**：Merkle 透明日志、MCP 工具钉扎、行为基线异常检测、L1-L5 自治预算、Saga 补偿。理由分别是：无外部审计需求、v1 不接 MCP、样本不足以校准基线、无稳定运行数据、无跨服务事务。
 
