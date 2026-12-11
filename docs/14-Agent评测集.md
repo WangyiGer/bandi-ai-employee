@@ -64,3 +64,9 @@ E:\Ai员工\tools\eval-nightly.ps1 -Trials 3 -Cases read-config,edit-hello-exact
 - 尚未做人工校准与 LLM judge；确定性断言能防“自说自话”，但不能评价代码风格、方案质量。
 - `pass^k` 只代表这 20 个 case 的稳定性，不代表生产 UAT；真实飞书 UAT 仍是独立门禁。
 - 失败样本自动入 golden，但 golden 的定期复核、归并与 owner 机制还需要人工流程。
+
+## 6. 当前基线（2026-12-12）
+
+- `qwen3-gpu:latest`，20 case ×1：**20/20**，528.5 秒；报告 `var/eval/baseline-20x1-v2.json`。
+- 真 M1（端口 18098），3 case ×3 trials：**9/9**；报告 `var/eval/nightly-20261212-064350.json`。
+- 完整 20 case ×3 trials 尚未执行；下一步直接跑 `tools/eval-nightly.ps1` 默认参数。
