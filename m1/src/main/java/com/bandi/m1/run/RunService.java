@@ -1,5 +1,6 @@
 package com.bandi.m1.run;
 
+import com.bandi.m1.approval.ApprovalTrust;
 import com.bandi.m1.audit.AuditChain;
 import com.bandi.m1.budget.BudgetService;
 import com.bandi.m1.budget.SpendCaps;
@@ -264,6 +265,8 @@ public final class RunService {
             payload.put("attempt_count", attempts.size());
             payload.put("unacked", unacked);
             AuditChain.append(connection, runId, "finished", payload);
+            ApprovalTrust.recordOutcome(connection, run, finalStatus,
+                    ApprovalTrust.configuredSuccesses());
             Run updated = requireRun(connection, runId);
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("run_id", runId);
@@ -300,6 +303,8 @@ public final class RunService {
                 payload.put("requested_status", "cancelled");
                 payload.put("released_micro_usd", released);
                 AuditChain.append(connection, runId, "outcome_unknown", payload);
+                ApprovalTrust.recordFailure(connection, run, "run_outcome_unknown",
+                        ApprovalTrust.configuredSuccesses());
                 Map<String, Object> response = new LinkedHashMap<>();
                 response.put("run_id", runId);
                 response.put("status", "outcome_unknown");
@@ -318,6 +323,8 @@ public final class RunService {
             payload.put("from_status", run.status());
             payload.put("released_micro_usd", released);
             AuditChain.append(connection, runId, "cancelled", payload);
+            ApprovalTrust.recordFailure(connection, run, "run_cancelled",
+                    ApprovalTrust.configuredSuccesses());
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("run_id", runId);
             response.put("status", "cancelled");

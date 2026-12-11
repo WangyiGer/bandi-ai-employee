@@ -33,24 +33,36 @@ public final class ApprovalService {
     private final Contracts contracts;
     private final long ttlSeconds;
     private final long dualApprovalMicroUsd;
+    private final int trustSuccesses;
 
     public ApprovalService(Db db, Contracts contracts) {
-        this(db, contracts, configuredTtlSeconds(), configuredDualThreshold());
+        this(db, contracts, configuredTtlSeconds(), configuredDualThreshold(),
+                ApprovalTrust.configuredSuccesses());
     }
 
     public ApprovalService(Db db, Contracts contracts, long ttlSeconds) {
-        this(db, contracts, ttlSeconds, configuredDualThreshold());
+        this(db, contracts, ttlSeconds, configuredDualThreshold(), ApprovalTrust.configuredSuccesses());
     }
 
     public ApprovalService(Db db, Contracts contracts, long ttlSeconds, long dualApprovalMicroUsd) {
+        this(db, contracts, ttlSeconds, dualApprovalMicroUsd, ApprovalTrust.configuredSuccesses());
+    }
+
+    public ApprovalService(Db db, Contracts contracts, long ttlSeconds,
+                          long dualApprovalMicroUsd, int trustSuccesses) {
         this.db = db;
         this.contracts = contracts;
         this.ttlSeconds = Math.max(0L, ttlSeconds);
         this.dualApprovalMicroUsd = Math.max(0L, dualApprovalMicroUsd);
+        this.trustSuccesses = Math.max(0, trustSuccesses);
     }
 
     public long dualApprovalMicroUsd() {
         return dualApprovalMicroUsd;
+    }
+
+    public int trustSuccesses() {
+        return trustSuccesses;
     }
 
     private static long configuredTtlSeconds() {
@@ -88,8 +100,11 @@ public final class ApprovalService {
         String approvalId = Ids.approvalId();
         String now = Time.now();
         String expiresAt = Time.plusSeconds(ttlSeconds);
-        int level = levelFor(run, toolName);
+        int baseLevel = levelFor(run, toolName);
+        int level = ApprovalTrust.levelFor(connection, run.assignee(), toolName,
+                baseLevel, trustSuccesses);
         int required = level >= 2 ? 2 : 1;
+        boolean trustDowngraded = level < baseLevel;
         try (PreparedStatement statement = connection.prepareStatement("""
                 INSERT INTO approvals (approval_id, run_id, tool_name, decision, card_msg_id, operator,
                                        args_json, args_digest, expires_at, created_at, updated_at,
@@ -118,6 +133,7 @@ public final class ApprovalService {
         payload.put("expires_at", expiresAt);
         payload.put("approval_level", level);
         payload.put("required_approvals", required);
+        payload.put("trust_downgraded", trustDowngraded);
         payload.put("from_status", run.status());
         payload.put("to_status", "waiting_approval");
         AuditChain.append(connection, run.runId(), "approval_requested", payload);
@@ -260,6 +276,7 @@ public final class ApprovalService {
             } else {
                 RunRepository.updateStatus(connection, runId, "cancelled", now);
                 BudgetService.release(connection, run, idemKey);
+                ApprovalTrust.recordFailure(connection, run, "approval_denied", trustSuccesses);
             }
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("approval_id", approvalId);
@@ -493,6 +510,7 @@ public final class ApprovalService {
         if ("waiting_approval".equals(run.status()) && contracts.isLegal("waiting_approval", "cancelled")) {
             RunRepository.updateStatus(connection, runId, "cancelled", now);
             BudgetService.release(connection, run, "approval-expired:" + approvalId);
+            ApprovalTrust.recordFailure(connection, run, "approval_expired", trustSuccesses);
             toStatus = "cancelled";
         }
         Map<String, Object> payload = new LinkedHashMap<>();

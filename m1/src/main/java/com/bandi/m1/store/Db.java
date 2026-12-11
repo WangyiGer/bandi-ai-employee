@@ -119,6 +119,15 @@ public final class Db implements AutoCloseable {
             ensureColumn(statement, "approvals", "required_approvals", "INTEGER NOT NULL DEFAULT 1");
             ensureColumn(statement, "approvals", "approvals_json", "TEXT");
             statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS approval_trust (
+                      assignee TEXT NOT NULL,
+                      tool_name TEXT NOT NULL,
+                      successes INTEGER NOT NULL DEFAULT 0,
+                      updated_at TEXT NOT NULL,
+                      PRIMARY KEY (assignee, tool_name)
+                    )
+                    """);
+            statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS idem (
                       scope TEXT NOT NULL,
                       key TEXT NOT NULL,
