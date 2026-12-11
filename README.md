@@ -296,4 +296,7 @@ python -m bandi.selfdev develop `
 - [验收记录](docs/07-验收记录.md)
 - [GitHub 参考项目对照](docs/08-GitHub参考项目对照.md)
 - [自查与自开发](docs/09-自查与自开发.md)
+- [发布与 UAT 交接](docs/10-发布与UAT交接.md)
+- [代码审查报告](docs/11-代码审查报告-2026-12-08.md)
+- [能力声明与证据分级](docs/12-能力声明与证据分级.md)
 - [回滚手册](docs/ROLLBACK.md)
