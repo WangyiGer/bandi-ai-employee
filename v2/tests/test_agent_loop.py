@@ -164,6 +164,26 @@ def test_unknown_provider_exception_maps_to_failed():
     assert "RuntimeError" in result.error
 
 
+def test_untrusted_metadata_is_forwarded_in_ack():
+    class UntrustedExecutor(FakeExecutor):
+        def execute(self, tool, args=None, approval_id=None):
+            return ToolResult(tool, True, output="web", metadata={"untrusted": True})
+
+    provider = FakeProvider([
+        response("读网页", [ToolCall("c1", "http.get", {"url": "https://example.com"})]),
+        response("完成"),
+    ])
+    acked = []
+    loop = AgentLoop(
+        provider,
+        executor=UntrustedExecutor(),
+        tool_gate=lambda tool, args: {"decision": "allowed", "attempt_no": 3},
+        tool_ack=lambda tool, attempt_no, receipt: acked.append(receipt),
+    )
+    loop.run("读网页")
+    assert acked and acked[0]["untrusted"] is True
+
+
 def test_tool_gate_attempt_no_is_recorded():
     provider = FakeProvider([
         response("写", [ToolCall("c1", "fs.write", {"path": "a", "content": "x"})]),

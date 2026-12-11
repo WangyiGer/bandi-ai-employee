@@ -288,7 +288,7 @@ class ToolExecutor:
         except urllib.error.URLError as exc:
             return ToolResult("http.get", False, error=f"network error: {exc.reason}")
         return ToolResult("http.get", True, output=data.decode("utf-8", "replace"),
-                          metadata={"status": status, "bytes": len(data)})
+                          metadata={"status": status, "bytes": len(data), "untrusted": True})
 
     @staticmethod
     def _is_private_host(host: str) -> bool:

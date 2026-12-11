@@ -7,6 +7,7 @@ import com.bandi.m1.contract.Json;
 import com.bandi.m1.control.HaltService;
 import com.bandi.m1.http.ApiException;
 import com.bandi.m1.policy.RunCapabilities;
+import com.bandi.m1.policy.RunTaint;
 import com.bandi.m1.sideeffect.SideEffectService;
 import com.bandi.m1.store.Db;
 import com.bandi.m1.store.IdempotencyStore;
@@ -102,6 +103,8 @@ public final class RunService {
         return db.tx(connection -> {
             Map<String, Object> view = requireRun(connection, runId).view();
             RunCapabilities.load(connection, runId).ifPresent(caps -> view.put("capabilities", caps.view()));
+            view.put("tainted", RunTaint.isTainted(connection, runId));
+            RunTaint.load(connection, runId).ifPresent(taint -> view.put("taint", taint));
             return view;
         });
     }

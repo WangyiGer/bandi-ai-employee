@@ -192,6 +192,7 @@ class StubM1Client:
         self.keys: dict[str, str] = {}
         self.approvals: dict[str, dict] = {}
         self.control: dict = {"halted": False, "events": 0}
+        self.tainted: set[str] = set()
         self._seq = 0
 
     def _next(self, prefix: str) -> str:
@@ -302,6 +303,14 @@ class StubM1Client:
         self.get_run(run_id)
         if self.control.get("halted"):
             raise ConflictError("control plane is halted", status=409, code="halted")
+        if (approval_id is None and tool in ("http.get", "mail.send")
+                and run_id in self.tainted):
+            approval_id = self._next("apv")
+            self.approvals[approval_id] = {"run_id": run_id, "decision": "pending"}
+            self.runs[run_id]["status"] = "waiting_approval"
+            return {"decision": "approval_required", "run_id": run_id, "tool": tool,
+                    "approval_id": approval_id, "run_status": "waiting_approval",
+                    "reason": "run_tainted_egress"}
         if approval_id is None and tool in ("fs.delete", "shell.exec", "mail.send", "db.drop"):
             approval_id = self._next("apv")
             self.approvals[approval_id] = {"run_id": run_id, "decision": "pending"}
@@ -314,6 +323,8 @@ class StubM1Client:
 
     def ack_tool(self, run_id: str, attempt_no: int, receipt: dict) -> dict:
         self.get_run(run_id)
+        if (receipt or {}).get("untrusted"):
+            self.tainted.add(run_id)
         return {"run_id": run_id, "attempt_no": attempt_no, "status": "acked"}
 
     def resolve_approval(self, run_id: str, approval_id: str, decision: str,

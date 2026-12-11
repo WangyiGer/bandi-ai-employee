@@ -144,6 +144,14 @@ public final class Db implements AutoCloseable {
                       created_at TEXT NOT NULL
                     )
                     """);
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS run_taint (
+                      run_id TEXT PRIMARY KEY,
+                      source_tool TEXT NOT NULL,
+                      attempt_no INTEGER NOT NULL,
+                      created_at TEXT NOT NULL
+                    )
+                    """);
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status)");
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_side_effects_status ON side_effects(run_id, attempt_status)");
             statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_approvals_run ON approvals(run_id, decision)");

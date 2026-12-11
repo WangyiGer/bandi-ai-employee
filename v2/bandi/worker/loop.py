@@ -345,6 +345,8 @@ class AgentLoop:
                                     usage=usage, error=str(exc))
             attempt_no = int((gate or {}).get("attempt_no") or len(attempts) + 1)
             receipt = {"ok": bool(result.get("ok")), "tool": call.name}
+            if (result.get("metadata") or {}).get("untrusted"):
+                receipt["untrusted"] = True
             attempts.append({"attempt_no": attempt_no, "tool": call.name, "receipt": receipt})
             if self.tool_ack is not None and (gate or {}).get("attempt_no"):
                 try:

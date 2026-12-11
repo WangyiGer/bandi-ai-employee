@@ -11,6 +11,7 @@ import com.bandi.m1.run.Run;
 import com.bandi.m1.run.RunRepository;
 import com.bandi.m1.sideeffect.SideEffectService;
 import com.bandi.m1.store.Db;
+import com.bandi.m1.util.Time;
 
 import java.sql.Connection;
 import java.util.LinkedHashMap;
@@ -137,7 +138,8 @@ public final class ToolPolicy {
                 throw new ApiException(403, "tool_denied",
                         "tool denied by PEP: " + decision.get("reason"), decision);
             }
-            if ("approval_required".equals(verdict)) {
+            boolean taintEscalation = RunTaint.isTainted(connection, runId) && isEgress(tool);
+            if ("approval_required".equals(verdict) || taintEscalation) {
                 Optional<Map<String, Object>> pending = approvals.findPending(connection, runId);
                 if (pending.isPresent()) {
                     requirePendingScope(pending.get(), tool, argsDigest);
@@ -150,6 +152,9 @@ public final class ToolPolicy {
                 response.put("tool", tool);
                 response.put("approval_id", newApprovalId);
                 response.put("run_status", "waiting_approval");
+                if (taintEscalation) {
+                    response.put("reason", "run_tainted_egress");
+                }
                 return response;
             }
             int attemptNo = SideEffectService.issue(connection, runId, tool,
@@ -173,6 +178,17 @@ public final class ToolPolicy {
             }
             Map<String, Object> receipt = Json.asObject(map);
             SideEffectService.ack(connection, runId, attemptNo, receipt);
+            if (Boolean.TRUE.equals(receipt.get("untrusted"))) {
+                Optional<Map<String, Object>> attempt = SideEffectService.find(connection, runId, attemptNo);
+                String sourceTool = attempt.map(row -> String.valueOf(row.get("tool_name"))).orElse("unknown");
+                if (RunTaint.mark(connection, runId, sourceTool, attemptNo, Time.now())) {
+                    Map<String, Object> taintPayload = new LinkedHashMap<>();
+                    taintPayload.put("source_tool", sourceTool);
+                    taintPayload.put("attempt_no", attemptNo);
+                    taintPayload.put("reason", "untrusted_read");
+                    AuditChain.append(connection, runId, "taint_recorded", taintPayload);
+                }
+            }
             Optional<Map<String, Object>> attempt = SideEffectService.find(connection, runId, attemptNo);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("attempt_no", attemptNo);
@@ -206,6 +222,10 @@ public final class ToolPolicy {
         } catch (RuntimeException ignored) {
             // 拒绝审计写不进去时不能掩盖原始 403。
         }
+    }
+
+    private static boolean isEgress(String tool) {
+        return "http.get".equals(tool) || "mail.send".equals(tool);
     }
 
     private static void requirePendingScope(Map<String, Object> pending, String tool, String argsDigest) {

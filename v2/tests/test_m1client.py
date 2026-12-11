@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from bandi.errors import ConflictError, M1InteractionError, NotFoundError
-from bandi.m1client import HttpM1Client
+from bandi.m1client import HttpM1Client, StubM1Client
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -176,3 +176,15 @@ def test_halt_resume_and_state(server):
     assert posts[0] == ("POST", "/admin/halt", {"operator": "ou_owner_01", "reason": "drill"})
     assert posts[1] == ("POST", "/admin/resume", {"operator": "ou_owner_01"})
     assert handler.last_headers.get("Authorization") == "Bearer secret-token"
+
+
+def test_stub_tainted_egress_requires_approval():
+    client = StubM1Client()
+    run_id = client.create_run("taint-key-1", "dsp-1", "coder-01", 2, 100000)["run_id"]
+    client.start_run(run_id, "taint-start-1")
+    first = client.tool_call(run_id, "http.get", {"url": "https://example.com/a"})
+    assert first["decision"] == "allowed"
+    client.ack_tool(run_id, first["attempt_no"], {"ok": True, "untrusted": True})
+    second = client.tool_call(run_id, "http.get", {"url": "https://example.com/b"})
+    assert second["decision"] == "approval_required"
+    assert second["reason"] == "run_tainted_egress"

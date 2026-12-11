@@ -102,6 +102,7 @@ Connector 的 PATE admission 返回 `Proceed / Ask / Defer / Quarantine / Block`
 | 审批绑定参数 | Governor 存 `params_json`，执行用审批单参数 | 原 M1 只存 tool，不存 args | 审批可通过后换参数执行 | 已补 `args_digest` 绑定 |
 | 审批改参 | Claude Agent SDK `canUseTool` 允许修改 input 后批准 | M1 原 `resolve` 只能同意/拒绝 | 操作员想改路径只能拒绝重来 | 已补 `edited_args` + 重算 digest |
 | 运行级能力 | Cordum 五值裁决 / OWASP 最小权限 | M1 原只有 `capability_tier` | 无法按 run 限工具/路径/外发 | 已补 `capabilities` + fail closed |
+| 不可信输入闸 | Simon Willison 致命三要素 / Sierra 四层防御 | M1 原无 taint 状态 | 读过外网内容后仍可直接外发 | 已补 `run_taint` + 外发强制审批 |
 | 审批 TTL | Governor 默认 30 分钟，过期视为拒绝 | 原 M1 pending 永久有效 | 无人处理会永久占预算 | 已补默认 1800s + 过期收尾 |
 | 审批单一次性 | Governor 审批后执行一次 | M1 `side_effects.approval_id` 唯一索引 | 已有 | 保留 |
 | 跨进程审批 | Governor SQLite 队列 + CLI | M1 HTTP + 本地 Web | 已有 HTTP 入口 | 保留 |
