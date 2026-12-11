@@ -32,6 +32,9 @@ $tokenPath = Join-Path $stateDir 'm1-token.txt'
 
 $jar = Join-Path $Root 'm1\target\m1.jar'
 if (-not (Test-Path -LiteralPath $jar)) {
+    $jar = Join-Path $Root 'var\releases\v1.0.0-rc.6\m1.jar'
+}
+if (-not (Test-Path -LiteralPath $jar)) {
     $jar = Join-Path $Root 'var\releases\v1.0.0-rc.5\m1.jar'
 }
 if (-not (Test-Path -LiteralPath $jar)) {

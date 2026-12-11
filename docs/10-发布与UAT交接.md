@@ -1,20 +1,22 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.5` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-11 工作区已完成 P0/P1 升级、备份排除规则收紧并重新打包（Python 331 / Maven 89）；`var/releases/bandi-v1.0.0-rc.5.zip` 是当前代码的候选包，RC.4 及更早包不再代表当前代码。
+> 当前是 `v1.0.0-rc.6` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 2026-12-12 工作区完成全局停止权（M1 + V2 + 页面按钮）与审批审计补测并重新打包（Python 334 / Maven 97）；`var/releases/bandi-v1.0.0-rc.6.zip` 是当前代码的候选包，RC.5 及更早包不再代表当前代码。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.5.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.5/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.5/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.5/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.5/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 331 pytest / 89 Maven / 门禁 8/8 / 取消与安全 UAT |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.6.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.6/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.6/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.6/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.6/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 334 pytest / 97 Maven / 门禁 8/8 / 取消与安全 UAT |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.5 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3:4b` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.6 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3:4b` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+
+RC.6 内容：在 RC.5 基础上新增全局停止权：M1 `HaltService` + `/admin/halt|resume`，只冻结新工作、存量可平账，状态落库且重复调用幂等；V2 客户端、调度器 `tick()` 与本地 Web（`/api/halt`、提交 409、页面“停止派发/恢复调度”按钮）全部接入；补 2 条审批审计用例，Java 97、Python 334。
 
 RC.5 内容：在 RC.4 安全加固基础上，强制 M1 Bearer token、调度器真实 AgentWorker、审批恢复、事件去重单实例锁、预算一致性、`fs.read` 分页、`http.get` 域名白名单与禁重定向、本地 Web 页面关闭自动退出（5 秒 pagehide + 90 秒心跳兜底，退出最多等 3 秒后强制结束），并修复中文 Windows 下 `taskkill` 本地化输出导致的解码异常。备份脚本新增排除规则，跳过 Chrome 配置、发布包、验收临时目录和 `autostart` token，避免只读 DB 或无关大文件拖垮备份。Java 89、Python 331、八步门禁 8/8；runtime 4/4、policy 5/5。
 

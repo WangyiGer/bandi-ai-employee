@@ -143,9 +143,9 @@ if ($CheckOnly) {
 }
 
 if (-not (Test-Health $m1Health)) {
-    $jar = Join-Path $root 'var\releases\v1.0.0-rc.5\m1.jar'
+    $jar = Join-Path $root 'var\releases\v1.0.0-rc.6\m1.jar'
     if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.4\m1.jar'
+        $jar = Join-Path $root 'var\releases\v1.0.0-rc.5\m1.jar'
     }
     if (-not (Test-Path -LiteralPath $jar)) {
         $jar = Join-Path $root 'var\releases\v1.0.0-rc.3\m1.jar'

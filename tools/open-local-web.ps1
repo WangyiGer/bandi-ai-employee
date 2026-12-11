@@ -51,6 +51,9 @@ $m1Pid = 0
 if (-not (Test-Health $m1Health)) {
     $jar = Join-Path $root 'm1\target\m1.jar'
     if (-not (Test-Path -LiteralPath $jar)) {
+        $jar = Join-Path $root 'var\releases\v1.0.0-rc.6\m1.jar'
+    }
+    if (-not (Test-Path -LiteralPath $jar)) {
         $jar = Join-Path $root 'var\releases\v1.0.0-rc.5\m1.jar'
     }
     if (-not (Test-Path -LiteralPath $jar)) {
