@@ -1,11 +1,24 @@
 ﻿param(
     [switch]$CheckOnly,
     [switch]$Stop,
-    [string]$EnvFile = ''
+    [string]$EnvFile = '',
+    [ValidateSet('sensenova', 'ollama')][string]$Backend = '',
+    [string]$Model = '',
+    [string]$BaseUrl = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ($Backend) {
+    $backendProvider = if ($Backend -eq 'ollama') { 'ollama' } else { 'openai' }
+    Set-Item -Path 'Env:FEISHU_AGENT_PROVIDER' -Value $backendProvider
+}
+if (-not [string]::IsNullOrWhiteSpace($Model)) {
+    Set-Item -Path 'Env:FEISHU_AGENT_MODEL' -Value $Model
+}
+if (-not [string]::IsNullOrWhiteSpace($BaseUrl)) {
+    Set-Item -Path 'Env:FEISHU_AGENT_BASE_URL' -Value $BaseUrl
+}
 . (Join-Path $PSScriptRoot 'resolve-m1-jar.ps1')
 $v2 = Join-Path $root 'v2'
 $logDir = Join-Path $root 'var\feishu-uat'

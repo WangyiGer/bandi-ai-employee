@@ -46,6 +46,7 @@ if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
 }
 $webProvider = if ($Backend -eq 'ollama') { 'ollama' } else { 'openai' }
 $apiKeyArg = if ($Backend -eq 'sensenova') { '--api-key-env SENSENOVA_API_KEY ' } else { '' }
+$feishuKeyEnvLine = if ($Backend -eq 'sensenova') { 'set "FEISHU_AGENT_API_KEY_ENV=SENSENOVA_API_KEY"' } else { '' }
 $v2 = Join-Path $Root 'v2'
 $logDir = Join-Path $Root 'var\local-web'
 $stateDir = Join-Path $Root 'var\autostart'
@@ -272,6 +273,10 @@ set "BANDI_ROOT=$Root"
 set "BANDI_M1_URL=http://127.0.0.1:$M1Port"
 set "BANDI_M1_MODE=http"
 set "BANDI_M1_TOKEN_FILE=$tokenPath"
+set "FEISHU_AGENT_PROVIDER=$webProvider"
+set "FEISHU_AGENT_MODEL=$Model"
+set "FEISHU_AGENT_BASE_URL=$BaseUrl"
+$feishuKeyEnvLine
 for /f "usebackq delims=" %%T in ("%BANDI_M1_TOKEN_FILE%") do set "BANDI_M1_TOKEN=%%T"
 cd /d "$v2"
 "$pythonExe" -m bandi.feishu.service >> "$feishuLog" 2>&1
