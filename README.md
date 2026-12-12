@@ -43,7 +43,7 @@ E:\Ai员工
 
 - Windows + PowerShell 7
 - JDK 17（本机 `D:\develop\JDK17`；文档原要求 Java 21，见“已知偏差”）
-- Python 3.13
+- Python 3.13+（本机 3.14.6）
 - Maven 3.9.9（已放在 `tools/apache-maven-3.9.9`，无需系统 PATH）
 
 ### 3.2 跑测试
@@ -291,7 +291,7 @@ python -m bandi.selfdev develop `
 
 | 项 | 结果 |
 |---|---|
-| Java JUnit | 122 tests, 0 failures, 0 errors |
+| Java JUnit | 123 tests, 0 failures, 0 errors |
 | Python pytest | 352 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出、备份排除规则、M1 停止权与本地 Web 停机门、审批改参、run 级能力声明、不可信输入外发闸、最小 GenAI trace、日/月/agent 预算硬闸、双人审批、渐进授权、20 任务 Agent 评测集与 allow-dot 边界） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
