@@ -4,11 +4,21 @@
     [string]$EnvFile = '',
     [ValidateSet('sensenova', 'ollama')][string]$Backend = '',
     [string]$Model = '',
-    [string]$BaseUrl = ''
+    [string]$BaseUrl = '',
+    [string]$Root = '',
+    [ValidateRange(1024, 65535)][int]$M1Port = 18080
 )
 
 $ErrorActionPreference = 'Stop'
-$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$defaultRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ([string]::IsNullOrWhiteSpace($Root)) {
+    $root = $defaultRoot
+} else {
+    $root = (Resolve-Path -LiteralPath $Root).Path
+}
+if (-not (Test-Path -LiteralPath (Join-Path $root 'v2'))) {
+    throw "Root does not contain v2: $root"
+}
 if ($Backend) {
     $backendProvider = if ($Backend -eq 'ollama') { 'ollama' } else { 'openai' }
     Set-Item -Path 'Env:FEISHU_AGENT_PROVIDER' -Value $backendProvider
@@ -25,7 +35,8 @@ $logDir = Join-Path $root 'var\feishu-uat'
 $pidFile = Join-Path $logDir 'service.pid'
 $outLog = Join-Path $logDir 'service-agent.log'
 $errLog = Join-Path $logDir 'service-agent.err.log'
-$m1Health = 'http://127.0.0.1:18080/health'
+$m1Base = "http://127.0.0.1:$M1Port"
+$m1Health = "$m1Base/health"
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 if ([string]::IsNullOrWhiteSpace($EnvFile)) { $EnvFile = Join-Path $logDir '.env' }
 if (Test-Path -LiteralPath $EnvFile) {
@@ -183,7 +194,7 @@ if ($CheckOnly) {
         Write-Host '未找到安装 lark-oapi 的 Python；请先创建 v2\.venv 并安装 v2\requirements.txt。'
         exit 1
     }
-    Write-Host "飞书服务配置检查通过（未启动；Python: $python）"
+    Write-Host "飞书服务配置检查通过（未启动；Python: $python；M1: $m1Base）"
     exit 0
 }
 
@@ -192,7 +203,7 @@ if (-not (Test-Health $m1Health)) {
     $java = (Get-Command java.exe -ErrorAction Stop).Source
     $m1Args = @(
         '-jar', $jar,
-        '--port', '18080',
+        '--port', "$M1Port",
         '--data', (Join-Path $root 'var\m1'),
         '--contracts', (Join-Path $root 'vendor\m1-contract')
     )
@@ -218,7 +229,7 @@ Set-Content -LiteralPath $errLog -Value ''
 
 $env:BANDI_ROOT = $root
 $env:BANDI_VAR = $logDir
-$env:BANDI_M1_URL = 'http://127.0.0.1:18080'
+$env:BANDI_M1_URL = $m1Base
 $env:BANDI_M1_MODE = 'http'
 
 $proc = Start-Process -FilePath $python -ArgumentList @('-m', 'bandi.feishu.service') `
