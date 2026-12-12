@@ -1,11 +1,21 @@
 ﻿param(
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    [ValidateSet('sensenova', 'ollama')][string]$Backend = 'sensenova',
+    [string]$Model = '',
+    [string]$BaseUrl = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 . (Join-Path $PSScriptRoot 'resolve-m1-jar.ps1')
 $v2 = Join-Path $root 'v2'
+if ([string]::IsNullOrWhiteSpace($Model)) {
+    $Model = if ($Backend -eq 'ollama') { 'qwen3-gpu:latest' } else { 'sensenova-6.8-flash-lite' }
+}
+if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
+    $BaseUrl = if ($Backend -eq 'ollama') { 'http://127.0.0.1:11434/v1' } else { 'https://token.sensenova.cn/v1' }
+}
+$provider = if ($Backend -eq 'ollama') { 'ollama' } else { 'openai' }
 $webUrl = 'http://127.0.0.1:18888/'
 $webHealth = 'http://127.0.0.1:18888/api/health'
 $webReady = 'http://127.0.0.1:18888/api/ready'
@@ -123,21 +133,28 @@ if (-not (Test-Path -LiteralPath $python)) {
 $env:BANDI_ROOT = $root
 $env:BANDI_M1_URL = 'http://127.0.0.1:18080'
 $env:BANDI_M1_MODE = 'http'
-if (-not $env:SENSENOVA_API_KEY) {
-    $env:SENSENOVA_API_KEY = [Environment]::GetEnvironmentVariable('SENSENOVA_API_KEY', 'Machine')
+if ($Backend -eq 'sensenova') {
+    if (-not $env:SENSENOVA_API_KEY) {
+        $env:SENSENOVA_API_KEY = [Environment]::GetEnvironmentVariable('SENSENOVA_API_KEY', 'Machine')
+    }
+    if (-not $env:SENSENOVA_API_KEY) {
+        throw "SENSENOVA_API_KEY is not set; use -Backend ollama for a local model, or configure the key first."
+    }
 }
 
 $webArgs = @(
     '-m', 'bandi.local_web',
     '--port', '18888',
-    '--provider', 'openai',
-    '--api-key-env', 'SENSENOVA_API_KEY',
-    '--model', 'sensenova-6.8-flash-lite',
-    '--base-url', 'https://token.sensenova.cn/v1',
+    '--provider', $provider,
+    '--model', $Model,
+    '--base-url', $BaseUrl,
     '--m1-mode', 'http',
     '--max-turns', '12',
     '--exit-on-idle', '90'
 )
+if ($Backend -eq 'sensenova') {
+    $webArgs += @('--api-key-env', 'SENSENOVA_API_KEY')
+}
 if ($m1Pid -gt 0) {
     $webArgs += @('--m1-pid', "$m1Pid")
 }
