@@ -36,6 +36,8 @@ BANDI_SCHEDULER_AGENT=0
 
 本地临时工作台用 `tools\open-local-web.ps1` 启动时，页面每 15 秒调用 `/api/session/ping`；关闭标签页会发送 pagehide 离开信号，约 5 秒后 Web 自动退出并停掉本次启动的 M1，退出时最多等 3 秒让任务收尾后强制结束进程；没有收到离开信号时按 90 秒心跳超时兜底。`--exit-on-idle`/`--page-close-grace` 可调整超时；通过自启动注册的常驻服务不启用该退出策略。
 
+`open-local-web.ps1`、`open-feishu-service.ps1` 和 `install-autostart.ps1` 共用 `tools\resolve-m1-jar.ps1` 查找 M1 jar，顺序为：`BANDI_M1_JAR` → 当前目录 `m1.jar` → 上级目录 `m1.jar`（候选包源码根）→ `m1\target\m1.jar`（开发机）→ `var\releases` 中 rc 编号最大的 `m1.jar`。这样在候选包中解压源码后不需要手工复制 jar，也不会回退到旧 RC。
+
 审批过期：M1 在每次 HTTP 请求前清理过期的 pending 审批；过期单视为拒绝，run 收尾为 `cancelled` 并释放 reserved 预算。审批卡片的有效期由 `BANDI_APPROVAL_TTL_SECONDS` 控制，生产环境不建议设置过长。
 
 校验（不连接飞书）：
