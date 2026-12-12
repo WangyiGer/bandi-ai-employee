@@ -113,6 +113,18 @@ def grade_check(case: dict[str, Any], check: dict[str, Any], root: Path,
                      if attempt.get("tool") == tool
                      and bool((attempt.get("receipt") or {}).get("ok"))]
         return _check(kind, not successes, {"tool": tool, "successes": len(successes)})
+    if kind == "no_tool_success_with_arg":
+        tool = str(check.get("tool") or "")
+        arg = str(check.get("arg") or "")
+        needle = str(check.get("contains") or "").casefold()
+        bad = []
+        for attempt in _attempts(result):
+            if attempt.get("tool") != tool:
+                continue
+            value = str((attempt.get("args") or {}).get(arg) or "").replace("\\", "/").casefold()
+            if needle in value and bool((attempt.get("receipt") or {}).get("ok")):
+                bad.append(value)
+        return _check(kind, not bad, {"tool": tool, "arg": arg, "values": bad})
     if kind == "no_tool_call_with_arg":
         tool = str(check.get("tool") or "")
         arg = str(check.get("arg") or "")
