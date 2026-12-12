@@ -1,20 +1,22 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.29` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-13 在 RC.28 上给飞书启动器加 `-Root` 与 `-M1Port`：路径、`BANDI_M1_URL`、M1 启动参数和 `-CheckOnly` 输出都跟随参数；默认仍是仓库根和 18080。RC.29 用 18094 实测检查输出。Python 363 / Maven 123；`var/releases/bandi-v1.0.0-rc.29.zip` 是当前代码的候选包。
+> 当前是 `v1.0.0-rc.30` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 2026-12-13 在 RC.29 上修能力根校验：M1 `RunCapabilities` 先 `toRealPath()` 解析根与目标，目标不存在时解析最近已存在祖先；root 内 Windows junction 指向 root 外会被 `403 capability_path_denied`。新增 junction 用例，Maven 124 / Python 363；`var/releases/bandi-v1.0.0-rc.30.zip` 是当前代码的候选包。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.29.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.29/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.29/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.29/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.29/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 123 Maven / 门禁 8/8 / 飞书启动器根目录/M1 端口 + 飞书陈旧 PID 快速判定 + 飞书依赖探测修复 + 自启动 Auto 权限自适应 + 飞书启动器后端选择 + 启动器端口/根目录参数 + 一键发布打包 + 自启动后端选择 + 模型后端选择 + 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.30.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.30/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.30/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.30/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.30/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 124 Maven / 门禁 8/8 / 能力根真实路径包含判断 + 飞书启动器根目录/M1 端口 + 飞书陈旧 PID 快速判定 + 飞书依赖探测修复 + 自启动 Auto 权限自适应 + 飞书启动器后端选择 + 启动器端口/根目录参数 + 一键发布打包 + 自启动后端选择 + 模型后端选择 + 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
 
 候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.29 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+
+RC.30 内容：在 RC.29 基础上修能力根静态绕过。`RunCapabilities` 用 `toRealPath()` 解析根和目标；目标不存在时递归解析最近已存在祖先，再把不存在的尾部拼回；无法解析则 fail closed。Windows junction 指向根外时 `fs.read` 被 403。`CapabilitiesTest` 新增 junction 用例，Maven 124、Python 363。保留 RC.29 飞书启动器 Root/M1Port 及更早基线。
 
 RC.29 内容：在 RC.28 基础上让 `tools/open-feishu-service.ps1` 支持 `-Root`、`-M1Port`，默认仓库根和 18080；`v2`、日志、pid、`.env`、M1 健康检查、M1 启动参数、`BANDI_M1_URL` 都使用参数。`-CheckOnly` 输出 M1 基地址。用 18094 实测 `-CheckOnly` 退出 0 并显示该地址。保留 RC.28 陈旧 pid 快速判定、RC.27 find_spec 及更早基线。Python 363、Maven 123、门禁 8/8。
 
@@ -250,4 +252,4 @@ python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env --online --re
 - `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
-- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.29` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
+- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.30` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
