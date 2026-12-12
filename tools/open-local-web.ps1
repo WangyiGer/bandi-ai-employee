@@ -8,6 +8,7 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $v2 = Join-Path $root 'v2'
 $webUrl = 'http://127.0.0.1:18888/'
 $webHealth = 'http://127.0.0.1:18888/api/health'
+$webReady = 'http://127.0.0.1:18888/api/ready'
 $m1Health = 'http://127.0.0.1:18080/health'
 $logDir = Join-Path $root 'var\local-web'
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
@@ -30,9 +31,52 @@ function Wait-Health([string]$url, [int]$seconds = 30) {
     return $false
 }
 
+# /api/ready 在依赖不可用或人工停机时返回 503，Invoke-RestMethod 会抛异常；
+# 尽量从错误响应体拿 reasons，便于启动脚本直接说明未就绪原因。
+function Get-ReadyState([string]$url, [int]$seconds = 2) {
+    try {
+        return Invoke-RestMethod -Uri $url -TimeoutSec $seconds
+    } catch {
+        if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
+            try { return ($_.ErrorDetails.Message | ConvertFrom-Json) } catch { }
+        }
+        return $null
+    }
+}
+
+function Test-Ready([string]$url) {
+    $state = Get-ReadyState $url 2
+    return [bool]($state -and $state.ready -eq $true)
+}
+
+function Wait-Ready([string]$url, [int]$seconds = 30) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Ready $url) { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return $false
+}
+
+function Format-ReadyFailure([string]$url) {
+    $state = Get-ReadyState $url 2
+    if ($state -and $state.reasons) {
+        return ($state.reasons -join ',')
+    }
+    return 'no_response'
+}
+
 if (Test-Health $webHealth) {
-    if (-not $NoBrowser) { Start-Process $webUrl }
-    exit 0
+    if (Test-Ready $webReady) {
+        if (-not $NoBrowser) { Start-Process $webUrl }
+        exit 0
+    }
+    # 已运行的 Web 可能还在预热模型；给一小段宽限，仍不就绪则明确报错，避免打开不可用页面。
+    if (Wait-Ready $webReady 10) {
+        if (-not $NoBrowser) { Start-Process $webUrl }
+        exit 0
+    }
+    throw "Local web is running but not ready ($(Format-ReadyFailure $webReady)); see $logDir\web.err.log and /api/ready"
 }
 
 $tokenFile = Join-Path $root 'var\autostart\m1-token.txt'
@@ -103,8 +147,8 @@ try {
         -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $logDir 'web.out.log') `
         -RedirectStandardError (Join-Path $logDir 'web.err.log') -PassThru
-    if (-not (Wait-Health $webHealth 30)) {
-        throw "Local web failed to start; see $logDir\web.err.log"
+    if (-not (Wait-Ready $webReady 30)) {
+        throw "Local web did not become ready ($(Format-ReadyFailure $webReady)); see $logDir\web.err.log and /api/ready"
     }
 } catch {
     if ($webProcess -and -not $webProcess.HasExited) {
