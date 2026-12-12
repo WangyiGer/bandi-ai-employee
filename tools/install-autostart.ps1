@@ -12,6 +12,9 @@ param(
     [int]$M1Port = 18080,
     [int]$WebPort = 18888,
     [string]$TaskPrefix = 'Bandi',
+    [ValidateSet('sensenova', 'ollama')][string]$Backend = 'sensenova',
+    [string]$Model = '',
+    [string]$BaseUrl = '',
     [switch]$Apply
 )
 
@@ -35,6 +38,14 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
 } else {
     $Root = (Resolve-Path -LiteralPath $Root).Path
 }
+if ([string]::IsNullOrWhiteSpace($Model)) {
+    $Model = if ($Backend -eq 'ollama') { 'qwen3-gpu:latest' } else { 'sensenova-6.8-flash-lite' }
+}
+if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
+    $BaseUrl = if ($Backend -eq 'ollama') { 'http://127.0.0.1:11434/v1' } else { 'https://token.sensenova.cn/v1' }
+}
+$webProvider = if ($Backend -eq 'ollama') { 'ollama' } else { 'openai' }
+$apiKeyArg = if ($Backend -eq 'sensenova') { '--api-key-env SENSENOVA_API_KEY ' } else { '' }
 $v2 = Join-Path $Root 'v2'
 $logDir = Join-Path $Root 'var\local-web'
 $stateDir = Join-Path $Root 'var\autostart'
@@ -168,6 +179,8 @@ if ($Action -eq 'Status') {
         root = $Root
         jar = $jar
         python = $pythonExe
+        backend = $Backend
+        model = $Model
         mode = $Mode
         startup_dir = $startupRoot
         m1_task = $(if (Get-TaskInfo $taskM1) { (Get-TaskInfo $taskM1).State } else { 'not-installed' })
@@ -238,7 +251,7 @@ set "BANDI_M1_MODE=http"
 set "BANDI_M1_TOKEN_FILE=$tokenPath"
 for /f "usebackq delims=" %%T in ("%BANDI_M1_TOKEN_FILE%") do set "BANDI_M1_TOKEN=%%T"
 cd /d "$v2"
-"$pythonExe" -m bandi.local_web --port $WebPort --provider openai --api-key-env SENSENOVA_API_KEY --model sensenova-6.8-flash-lite --base-url https://token.sensenova.cn/v1 --m1-mode http --max-turns 12 >> "$webLog" 2>&1
+"$pythonExe" -m bandi.local_web --port $WebPort --provider $webProvider $apiKeyArg--model $Model --base-url $BaseUrl --m1-mode http --max-turns 12 >> "$webLog" 2>&1
 "@
 
 $m1Path = New-Wrapper 'm1.cmd' $m1Wrapper
