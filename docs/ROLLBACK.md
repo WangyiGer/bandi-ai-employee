@@ -45,8 +45,8 @@ git restore --source=HEAD -- <path>
 
 ```powershell
 .\tools\rollback-drill.ps1 `
-  -CandidateZip .\var\releases\bandi-v1.0.0-rc.19.zip `
-  -PreviousZip  .\var\releases\bandi-v1.0.0-rc.18.zip `
+  -CandidateZip .\var\releases\bandi-v1.0.0-rc.20.zip `
+  -PreviousZip  .\var\releases\bandi-v1.0.0-rc.19.zip `
   -SourceDb     .\var\m1\m1.db `
   -Port         18095
 ```

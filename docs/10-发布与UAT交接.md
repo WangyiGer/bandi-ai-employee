@@ -1,20 +1,22 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.19` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-13 在 RC.18 上补发布工具自检：`verify-release.ps1` 增加包根 jar 断言与 venv 优先，`rollback-drill.ps1` 默认自动取最新两个 RC；保留 M1 jar 解析与就绪探针。Python 363 / Maven 123；`var/releases/bandi-v1.0.0-rc.19.zip` 是当前代码的候选包，RC.18 及更早包不再代表当前代码。
+> 当前是 `v1.0.0-rc.20` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 2026-12-13 在 RC.19 上让本地 Web 启动器先等 `/api/ready` 再打开浏览器；未就绪时输出 reasons 并失败。Python 363 / Maven 123；`var/releases/bandi-v1.0.0-rc.20.zip` 是当前代码的候选包，RC.19 及更早包不再代表当前代码。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.19.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.19/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.19/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.19/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.19/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 123 Maven / 门禁 8/8 / 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.20.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.20/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.20/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.20/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.20/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 123 Maven / 门禁 8/8 / 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.19 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.20 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+
+RC.20 内容：在 RC.19 基础上让 `open-local-web.ps1` 在打开浏览器前轮询 `/api/ready`，不再只看 `/api/health`；已在运行的 Web 给 10 秒预热宽限，仍不就绪则输出 reasons 并失败，新启动 Web 等 30 秒 ready。用 mock HTTP 验证 ready 分支退出 0、not_ready 503 reasons=model 分支退出 1 且不启动 M1/Web。保留 RC.19 发布工具自检、RC.18 jar 解析、RC.17 就绪探针、RC.16 飞书预检与 RC.15 通知一致性修正。Python 363、Maven 123、门禁 8/8。
 
 RC.19 内容：在 RC.18 基础上加固发布工具：`verify-release.ps1` 优先使用 `v2\.venv` 的 Python，支持 `-Python`，并把源码包解压到候选包根 `src` 后断言 `resolve-m1-jar.ps1` 解析到包根 `m1.jar`；`rollback-drill.ps1` 默认自动取 `var/releases` 中 rc 编号最大的两个候选包，不再写死 RC.14/RC.13。实测 RC.18 验证 `package_jar` 正确、回滚演练自动选 RC.18→RC.17 且 47 条审计事件一致。保留 RC.18 的 jar 解析、RC.17 就绪探针、RC.16 飞书预检与 RC.15 通知一致性修正。Python 363、Maven 123、门禁 8/8。
 
@@ -230,4 +232,4 @@ python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env --online --re
 - `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
-- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.19` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
+- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.20` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
