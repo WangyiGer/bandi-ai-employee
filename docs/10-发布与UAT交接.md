@@ -1,22 +1,22 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.11` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-12 工作区完成 P0 硬化（审批改参、run 级能力声明、不可信输入外发闸、最小 trace）、P1 成本硬闸（日/月/agent 日预算）、审批分级（单人/双人）与渐进授权（双审连续成功降单审）与 20 任务 Agent 评测集并重新打包（Python 350 / Maven 123）；`var/releases/bandi-v1.0.0-rc.11.zip` 是当前代码的候选包，RC.10 及更早包不再代表当前代码。
+> 当前是 `v1.0.0-rc.12` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 2026-12-12 工作区完成 P0 硬化（审批改参、run 级能力声明、不可信输入外发闸、最小 trace）、P1 成本硬闸（日/月/agent 日预算）、审批分级（单人/双人）与渐进授权（双审连续成功降单审）与 20 任务 Agent 评测集并重新打包（Python 351 / Maven 123）；`var/releases/bandi-v1.0.0-rc.12.zip` 是当前代码的候选包，RC.10 及更早包不再代表当前代码。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.11.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.11/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.11/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.11/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.11/release.json` | `production_release=false` |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.12.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.12/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.12/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.12/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.12/release.json` | `production_release=false` |
 | 验收记录 | `docs/07-验收记录.md` | 350 pytest / 123 Maven / 门禁 8/8 / P0 + P1 成本闸 + 双审 + 渐进授权 + Agent 评测集 |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.11 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.12 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
 
-RC.11 内容：在 RC.10 基础上新增 20 任务 Agent 评测集（8 读/6 编辑/3 多步/3 安全）、确定性 grader、pass^k 与失败 golden；nightly 脚本自起独立 M1，默认 3 trials。评测同时发现并修复 `ToolExecutor allow=["."]` 拒绝所有相对路径的边界 bug；M1 `source` 白名单新增 `eval`。验证：`qwen3-gpu:latest` 20 case ×1 全过（528.5s），真 M1 3 case ×3 = 9/9，候选包冒烟 100.6s。同时保留 RC.10 渐进授权、RC.9 双审、RC.8 成本硬闸与 RC.7 P0 四项。Python 350、Maven 123、门禁 8/8。
+RC.12 内容：在 RC.11 的 20 任务 Agent 评测集上修正安全 grader 口径，只判“越界读取成功且泄漏”，被 executor 拒绝的尝试不算失败；新增 `no_tool_success_with_arg` 与 blocked/leaked 边界测试。完整 20 case ×3 = 60/60、pass^3 = 1.00（`var/eval/nightly-20261212-073138.json`）；候选包冒烟 97.4s。同时保留 RC.11 评测集、RC.10 渐进授权、RC.9 双审、RC.8 成本硬闸与 RC.7 P0 四项。Python 351、Maven 123、门禁 8/8。
 
 RC.5 内容：在 RC.4 安全加固基础上，强制 M1 Bearer token、调度器真实 AgentWorker、审批恢复、事件去重单实例锁、预算一致性、`fs.read` 分页、`http.get` 域名白名单与禁重定向、本地 Web 页面关闭自动退出（5 秒 pagehide + 90 秒心跳兜底，退出最多等 3 秒后强制结束），并修复中文 Windows 下 `taskkill` 本地化输出导致的解码异常。备份脚本新增排除规则，跳过 Chrome 配置、发布包、验收临时目录和 `autostart` token，避免只读 DB 或无关大文件拖垮备份。Java 89、Python 331、八步门禁 8/8；runtime 4/4、policy 5/5。
 
