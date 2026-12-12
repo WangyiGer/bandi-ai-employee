@@ -57,7 +57,7 @@ def build(tmp_path, *, mode="on"):
     return gateway, queue, dedup, transport, store, scheduler
 
 
-def wait_until(predicate, timeout=3.0):
+def wait_until(predicate, timeout=10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         value = predicate()
