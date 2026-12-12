@@ -115,6 +115,9 @@ python -m bandi.feishu.service
 # 队列/死信/治理指标（只读）
 python -m bandi.ops metrics
 
+# 飞书 UAT 预检（离线；凭据填好后加 --online --require-m1）
+python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env
+
 # 死信列表 / 重放
 python -m bandi.ops deadletter list
 python -m bandi.ops deadletter replay --id 1

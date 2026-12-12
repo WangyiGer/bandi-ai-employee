@@ -1,20 +1,22 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.15` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-13 在 RC.14 基础上修复通知路径的审批卡漏发，补齐飞书服务 .env 启动脚本并刷新门禁基线（Python 352 / Maven 123）；`var/releases/bandi-v1.0.0-rc.15.zip` 是当前代码的候选包，RC.14 及更早包不再代表当前代码。
+> 当前是 `v1.0.0-rc.16` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 2026-12-13 在 RC.15 上新增飞书 UAT 启动前预检（离线配置检查 + 可选在线 App 凭据/M1 校验），并保留通知一致性修正与 .env 启动脚本；Python 361 / Maven 123；`var/releases/bandi-v1.0.0-rc.16.zip` 是当前代码的候选包，RC.15 及更早包不再代表当前代码。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.15.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.15/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.15/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.15/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.15/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 352 pytest / 123 Maven / 门禁 8/8 / 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.16.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.16/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.16/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.16/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.16/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 361 pytest / 123 Maven / 门禁 8/8 / 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.15 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.16 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+
+RC.16 内容：在 RC.15 基础上新增 `v2/bandi/feishu/preflight.py` 与 9 条测试，支持离线检查 .env、App ID/Secret、审批人 open_id、provider key、lark-oapi，以及 `--online` 调 tenant_access_token / bot info、`--require-m1` 校验 M1 health 与 Bearer token；不打印 secret/token。保留 RC.15 的通知一致性修正、.env 启动脚本与 jar 优先级。Python 361、Maven 123、门禁 8/8。
 
 RC.15 内容：在 RC.14 基础上修复通知路径审批卡漏发（更新后的记录直接交给通知，避免二次读库读到旧 running 状态），并让 open-feishu-service.ps1 支持 .env 读取与正确的 jar 优先级；保留 RC.14 启动项编码修正、RC.13 golden 隔离、RC.11 评测集、RC.10 渐进授权、RC.9 双审、RC.8 成本硬闸与 RC.7 P0 四项。Python 352、Maven 123、门禁 8/8；verify-release 与 qwen3-gpu 冒烟通过。
 
@@ -124,6 +126,17 @@ python -m bandi.feishu.service
 
 也可以回到项目根目录运行 `.\tools\open-feishu-service.ps1`：脚本会检查必需环境变量、选择已安装 `lark-oapi` 的 Python（优先 `v2\.venv`）和 M1，后台启动服务并把 PID/日志写到 `var\feishu-uat\`；`-CheckOnly` 只检查配置与 Python 依赖，`-Stop` 停止服务。
 
+启动前建议先做预检（在 `v2` 目录）：
+
+```powershell
+cd .\v2
+python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env
+# 凭据填好后，联网验证 App 凭据、bot 与 M1：
+python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env --online --require-m1
+```
+
+离线模式检查 `.env`、`FEISHU_APP_ID`/`FEISHU_APP_SECRET`、`FEISHU_OPERATOR_ALLOWLIST` 的 `ou_` 格式、provider key 与 `lark-oapi`；`--online` 只调用 tenant_access_token、bot info 和聊天列表，不发业务消息；`--require-m1` 把 M1 health 和 Bearer token 作为必检项。失败项以 `[FAIL]` 输出并返回退出码 1；`--json`/`--report` 可写机器可读结果。密钥和 token 不会打印。
+
 验收标准：单聊发“你的能力有哪些”，先收到“🤖 已接活”，再收到带回答内容的“✅ 已完成”卡片；M1 日志有对应 run。发送 `权限:危险 删除专用测试文件` 时，应先看到带真实 `fs.delete` 参数的审批卡，通过或拒绝后原卡应替换为无按钮的处理结果卡，并收到对应结果卡；旧卡或过期卡应显示“已过期/已处理”。代码与离线测试已覆盖该链路，真实按钮回调仍需以下 UAT 验证。
 
 ## 4. 真实 UAT 用例
@@ -211,4 +224,4 @@ python -m bandi.feishu.service
 - `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
-- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.15` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
+- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.16` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
