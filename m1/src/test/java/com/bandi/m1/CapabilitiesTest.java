@@ -9,15 +9,18 @@ import com.bandi.m1.policy.ToolPolicy;
 import com.bandi.m1.run.RunService;
 import com.bandi.m1.store.Db;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -188,6 +191,47 @@ class CapabilitiesTest {
         start.put("reserve_micro_usd", 100000);
         Map<String, Object> response = runs.start(runId, start);
         assertEquals(List.of("fs.read"), response.get("allowed_tools"));
+    }
+
+    @Test
+    void junctionEscapeIsDenied() throws Exception {
+        Path sandbox = temp.resolve("sandbox-junction");
+        Path outside = temp.resolve("outside-junction");
+        Files.createDirectories(sandbox);
+        Files.createDirectories(outside);
+        Files.writeString(outside.resolve("secret.txt"), "secret");
+        Path link = sandbox.resolve("escape");
+        Assumptions.assumeTrue(createJunction(link, outside), "junction unavailable");
+        try {
+            String runId = startedRun("0009", capabilities(
+                    List.of("fs.read", "fs.write"), sandbox, false));
+            assertEquals("allowed", call(runId, "fs.read", Map.of("path", "notes.txt")).get("decision"));
+            ApiException denied = assertThrows(ApiException.class,
+                    () -> call(runId, "fs.read", Map.of("path", "escape/secret.txt")));
+            assertEquals(403, denied.status());
+            assertEquals("capability_path_denied", denied.code());
+        } finally {
+            try {
+                Files.deleteIfExists(link);
+            } catch (IOException ignored) {
+                // TempDir cleanup will handle a junction that Windows still holds.
+            }
+        }
+    }
+
+    private boolean createJunction(Path link, Path target) throws Exception {
+        if (!System.getProperty("os.name", "").toLowerCase().contains("win")) {
+            return false;
+        }
+        String command = "mklink /J \"" + link + "\" \"" + target + "\"";
+        Process process = new ProcessBuilder("cmd.exe", "/c", command)
+                .redirectErrorStream(true)
+                .start();
+        if (!process.waitFor(10, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            return false;
+        }
+        return process.exitValue() == 0;
     }
 
     private boolean hasEvent(String runId, String type) {

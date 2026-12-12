@@ -5,6 +5,9 @@ import com.bandi.m1.contract.Json;
 import com.bandi.m1.contract.JsonCanon;
 import com.bandi.m1.http.ApiException;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -265,12 +268,38 @@ public final class RunCapabilities {
         }
         requested = requested.toAbsolutePath().normalize();
         for (Path root : roots) {
-            if (requested.startsWith(root)) {
+            if (within(root, requested)) {
                 return null;
             }
         }
         return violationOf("capability_path_denied", "path is outside declared roots",
                 Map.of("tool", tool, "path", requested.toString(), "roots", rootsJson(roots)));
+    }
+
+    /**
+     * 路径包含判断必须基于真实路径，否则 root 内的符号链接/junction 可以把读写带到 root 外。
+     * 目标不存在时解析最近的已存在祖先，再拼回不存在的尾部；任一段无法解析就 fail closed。
+     */
+    private static boolean within(Path root, Path requested) {
+        try {
+            Path realRoot = root.toRealPath();
+            return resolveForContainment(requested).startsWith(realRoot);
+        } catch (IOException | RuntimeException exc) {
+            return false;
+        }
+    }
+
+    private static Path resolveForContainment(Path path) throws IOException {
+        Path absolute = path.toAbsolutePath().normalize();
+        if (Files.exists(absolute, LinkOption.NOFOLLOW_LINKS)) {
+            return absolute.toRealPath();
+        }
+        Path parent = absolute.getParent();
+        Path name = absolute.getFileName();
+        if (parent == null || name == null) {
+            throw new IOException("cannot resolve path: " + absolute);
+        }
+        return resolveForContainment(parent).resolve(name).normalize();
     }
 
     private static Map<String, Object> violationOf(String code, String message, Map<String, Object> detail) {
