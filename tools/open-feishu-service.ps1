@@ -47,6 +47,8 @@ function Get-ServiceProcess {
     $raw = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
     $servicePid = 0
     if (-not [int]::TryParse([string]$raw, [ref]$servicePid)) { return $null }
+    # 先做一次便宜的进程存在检查，避免陈旧 pid 文件触发数秒的 CIM 查询。
+    if (-not (Get-Process -Id $servicePid -ErrorAction SilentlyContinue)) { return $null }
     $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$servicePid" -ErrorAction SilentlyContinue
     if (-not $proc) { return $null }
     if ($proc.CommandLine -notmatch 'bandi\.feishu\.service') { return $null }
