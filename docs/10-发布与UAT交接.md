@@ -1,20 +1,22 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.21` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-13 在 RC.20 上让本地 Web 启动器支持 `-Backend sensenova|ollama` 与模型/地址覆盖：无 Sensetime Key 时可切本地 Ollama。Python 363 / Maven 123；`var/releases/bandi-v1.0.0-rc.21.zip` 是当前代码的候选包，RC.20 及更早包不再代表当前代码。
+> 当前是 `v1.0.0-rc.22` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 2026-12-13 在 RC.21 上让自启动包装支持 `-Backend ollama`：生成的 `web.cmd` 与 `Status` 都带后端/模型参数，Ollama 包装不依赖 Sensetime Key。Python 363 / Maven 123；`var/releases/bandi-v1.0.0-rc.22.zip` 是当前代码的候选包，RC.21 及更早包不再代表当前代码。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.21.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.21/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.21/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.21/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.21/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 123 Maven / 门禁 8/8 / 模型后端选择 + 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.22.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.22/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.22/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.22/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.22/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 123 Maven / 门禁 8/8 / 自启动后端选择 + 模型后端选择 + 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.21 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.22 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+
+RC.22 内容：在 RC.21 基础上让 `install-autostart.ps1` 支持 `-Backend sensenova|ollama`、`-Model`、`-BaseUrl`，生成的 `web.cmd` 与 `Status` 使用对应参数；Ollama 包装不依赖 Sensetime Key。隔离 Root 实测 `web.cmd` 为 provider=ollama、模型 qwen3-gpu:latest、无 api-key-env，Install/Status/Uninstall 通过。保留 RC.21 启动器后端选择、RC.20 就绪门、RC.19 发布工具自检、RC.18 jar 解析、RC.17 就绪探针、RC.16 飞书预检与 RC.15 通知一致性修正。Python 363、Maven 123、门禁 8/8。
 
 RC.21 内容：在 RC.20 基础上让 `open-local-web.ps1` 支持 `-Backend sensenova|ollama`、`-Model` 与 `-BaseUrl`；Sensetime 缺 Key 时启动前报错，Ollama 默认 `qwen3-gpu:latest` 且不需要 Key。实测 Ollama 后端启动 M1 与 Web 后 `/api/ready` 返回 ready=true、model_ready=true、m1_ready=true。保留 RC.20 的浏览器就绪门、RC.19 发布工具自检、RC.18 jar 解析、RC.17 就绪探针、RC.16 飞书预检与 RC.15 通知一致性修正。Python 363、Maven 123、门禁 8/8。
 
@@ -234,4 +236,4 @@ python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env --online --re
 - `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
-- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.21` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
+- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.22` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
