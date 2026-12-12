@@ -6,6 +6,7 @@
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'resolve-m1-jar.ps1')
 $v2 = Join-Path $root 'v2'
 $logDir = Join-Path $root 'var\feishu-uat'
 $pidFile = Join-Path $logDir 'service.pid'
@@ -171,25 +172,7 @@ if ($CheckOnly) {
 }
 
 if (-not (Test-Health $m1Health)) {
-    $jar = Join-Path $root 'm1\target\m1.jar'
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.14\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.6\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.5\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.3\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.1\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        throw 'M1 jar not found under var\releases'
-    }
+    $jar = Resolve-BandiM1Jar -Root $root
     $java = (Get-Command java.exe -ErrorAction Stop).Source
     $m1Args = @(
         '-jar', $jar,

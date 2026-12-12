@@ -16,6 +16,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'resolve-m1-jar.ps1')
 
 # cmd.exe 在当前会话可能是 65001，也可能是 936；批处理用 UTF-8 + 显式 chcp，
 # VBS 用 UTF-16 LE（WScript 对 Unicode 脚本支持稳定），避免中文路径被按错编码解析。
@@ -42,25 +43,7 @@ $webLog = Join-Path $logDir 'autostart-web.out.log'
 $feishuLog = Join-Path $Root 'var\feishu-uat\autostart-feishu.out.log'
 $tokenPath = Join-Path $stateDir 'm1-token.txt'
 
-$jar = Join-Path $Root 'm1\target\m1.jar'
-if (-not (Test-Path -LiteralPath $jar)) {
-    $jar = Join-Path $Root 'var\releases\v1.0.0-rc.6\m1.jar'
-}
-if (-not (Test-Path -LiteralPath $jar)) {
-    $jar = Join-Path $Root 'var\releases\v1.0.0-rc.5\m1.jar'
-}
-if (-not (Test-Path -LiteralPath $jar)) {
-    $jar = Join-Path $Root 'var\releases\v1.0.0-rc.4\m1.jar'
-}
-if (-not (Test-Path -LiteralPath $jar)) {
-    $jar = Join-Path $Root 'var\releases\v1.0.0-rc.3\m1.jar'
-}
-if (-not (Test-Path -LiteralPath $jar)) {
-    $jar = Join-Path $Root 'var\releases\v1.0.0-rc.2\m1.jar'
-}
-if (-not (Test-Path -LiteralPath $jar)) {
-    throw "M1 jar not found under m1\target or var\releases"
-}
+$jar = Resolve-BandiM1Jar -Root $Root
 
 if ([string]::IsNullOrWhiteSpace($Java)) {
     $javaExe = (Get-Command java.exe -ErrorAction Stop).Source

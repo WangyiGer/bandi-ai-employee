@@ -4,6 +4,7 @@
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'resolve-m1-jar.ps1')
 $v2 = Join-Path $root 'v2'
 $webUrl = 'http://127.0.0.1:18888/'
 $webHealth = 'http://127.0.0.1:18888/api/health'
@@ -49,28 +50,7 @@ if (-not $env:BANDI_M1_TOKEN) {
 $m1Pid = 0
 
 if (-not (Test-Health $m1Health)) {
-    $jar = Join-Path $root 'm1\target\m1.jar'
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.6\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.5\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.4\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.3\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.2\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        $jar = Join-Path $root 'var\releases\v1.0.0-rc.1\m1.jar'
-    }
-    if (-not (Test-Path -LiteralPath $jar)) {
-        throw "M1 jar not found under m1\target or var\releases"
-    }
+    $jar = Resolve-BandiM1Jar -Root $root
     $java = (Get-Command java.exe -ErrorAction Stop).Source
     $m1Args = @(
         '-jar', $jar,
