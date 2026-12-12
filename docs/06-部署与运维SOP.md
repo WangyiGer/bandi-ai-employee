@@ -64,6 +64,12 @@ java -jar .\m1\target\m1.jar --port 18080 --data .\var\m1 --contracts .\vendor\m
 .\tools\healthcheck.ps1 -BaseUrl http://127.0.0.1:18080
 ```
 
+本地 Web 的健康与就绪分开：`GET /api/health` 始终返回 200，`status=degraded` 表示依赖异常，适合诊断；`GET /api/ready` 在模型不可用、M1 不可达或人工停机时返回 **503 not_ready**，正常时返回 **200 ready**。启动脚本、守护进程和外部探针应轮询 `/api/ready`，不要只看 `/api/health`。
+
+```powershell
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:18888/api/ready
+```
+
 3. 启动飞书网关 + 调度循环（会阻塞）：
 
 ```powershell
