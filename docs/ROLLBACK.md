@@ -39,6 +39,20 @@ git restore --source=HEAD -- <path>
 
 不要用 `git reset --hard` 清掉用户自己的未提交文件；先确认 `git status`。
 
+## 2.1 发布包回滚演练
+
+同一份 M1 数据目录上，先启动候选包、再换回上一个发布包，验证健康检查、run 视图与审计链没有变化：
+
+```powershell
+.\tools\rollback-drill.ps1 `
+  -CandidateZip .\var\releases\bandi-v1.0.0-rc.14.zip `
+  -PreviousZip  .\var\releases\bandi-v1.0.0-rc.13.zip `
+  -SourceDb     .\var\m1\m1.db `
+  -Port         18095
+```
+
+脚本会先用 SQLite backup API 复制一份一致快照，不会改动 live `m1.db`；默认挑审计事件最多的 run 做对比，结果写到 `var/rollback-drill/run-<时间>/result.json`。这是**本机演练**，不等于目标 Windows 机的正式回滚。
+
 ## 3. 回滚运行时数据
 
 运行时数据都在 `var/`，已被 `.gitignore` 忽略：

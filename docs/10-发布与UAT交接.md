@@ -210,5 +210,5 @@ python -m bandi.feishu.service
 - 飞书长连接已于 2026-12-07 12:39 恢复在线并持续刷新 `var\feishu-uat\service.heartbeat`；真实问答回卡仍需在单聊再发一条验证，U1–U7 尚未执行和签字。
 - Agent 写/危险审批卡及 `card.action.trigger` 续跑已完成代码和离线测试，但真实飞书回调、按钮权限与重试时序未验证。
 - `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
-- 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行。
+- 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
