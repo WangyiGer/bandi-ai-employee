@@ -133,6 +133,12 @@ try {
     if ($candidateEvents -ne $previousEvents) {
         throw "audit event count changed after rollback: $candidateEvents -> $previousEvents"
     }
+    if ($candidateRun.status -ne $previousRun.status) {
+        throw "run status changed after rollback: $($candidateRun.status) -> $($previousRun.status)"
+    }
+    if ($candidateHealth.contract_version -ne $previousHealth.contract_version) {
+        throw "contract version changed after rollback: $($candidateHealth.contract_version) -> $($previousHealth.contract_version)"
+    }
 
     [pscustomobject]@{
         ok = $true

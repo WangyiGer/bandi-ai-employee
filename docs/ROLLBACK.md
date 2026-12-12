@@ -51,7 +51,7 @@ git restore --source=HEAD -- <path>
   -Port         18095
 ```
 
-脚本会先用 SQLite backup API 复制一份一致快照，不会改动 live `m1.db`；默认挑审计事件最多的 run 做对比，结果写到 `var/rollback-drill/run-<时间>/result.json`。这是**本机演练**，不等于目标 Windows 机的正式回滚。
+脚本会先用 SQLite backup API 复制一份一致快照，不会改动 live `m1.db`；默认挑审计事件最多的 run 做对比，并强制比较回滚前后的审计条数、run 状态和 contract_version，任一变化即失败。结果写到 `var/rollback-drill/run-<时间>/result.json`。这是**本机演练**，不等于目标 Windows 机的正式回滚。
 
 ## 3. 回滚运行时数据
 
