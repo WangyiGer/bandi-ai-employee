@@ -212,3 +212,4 @@ python -m bandi.feishu.service
 - `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
+- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.14` 已指向 `da8779b` 并推送。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
