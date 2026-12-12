@@ -87,10 +87,18 @@ def parse_task_card(path: Path) -> Boundary:
     return boundary
 
 
-def _run(cmd: list[str], cwd: Path, timeout: float = 900, env: dict | None = None) -> subprocess.CompletedProcess:
+def _run(cmd: list[str], cwd: Path, timeout: float = 900, env: dict | None = None,
+         stdout_path: Path | None = None) -> subprocess.CompletedProcess:
     merged = dict(os.environ)
     if env:
         merged.update(env)
+    if stdout_path is not None:
+        stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        with stdout_path.open("w", encoding="utf-8", errors="replace") as stream:
+            return subprocess.run(
+                cmd, cwd=str(cwd), stdout=stream, stderr=subprocess.STDOUT,
+                timeout=timeout, env=merged,
+            )
     return subprocess.run(
         cmd, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=timeout, env=merged,
@@ -202,14 +210,17 @@ def secrets_step(root: Path, changed: list[str]) -> StepResult:
 
 
 def tests_step(root: Path) -> StepResult:
+    log = DELIVERY_DIR / "pytest.log"
     try:
         completed = _run([sys.executable, "-m", "pytest", "-q"], root / "v2", timeout=1200,
-                         env={"PYTHONPATH": str(root / "v2"), "PYTHONIOENCODING": "utf-8"})
+                         env={"PYTHONPATH": str(root / "v2"), "PYTHONIOENCODING": "utf-8"},
+                         stdout_path=log)
     except FileNotFoundError as exc:
         raise GateEnvironmentError(f"pytest unavailable: {exc}") from exc
-    tail = [line for line in (completed.stdout or "").splitlines() if line.strip()]
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []
+    tail = [line for line in lines if line.strip()]
     detail = {"cmd": "pytest -q", "exit_code": completed.returncode,
-              "summary": tail[-1] if tail else ""}
+              "summary": tail[-1] if tail else "", "log": str(log)}
     return StepResult(4, "tests", "pass" if completed.returncode == 0 else "fail", detail)
 
 
