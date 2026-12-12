@@ -16,7 +16,7 @@
 
 候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.29 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
 
-RC.30 内容：在 RC.29 基础上修能力根静态绕过。`RunCapabilities` 用 `toRealPath()` 解析根和目标；目标不存在时递归解析最近已存在祖先，再把不存在的尾部拼回；无法解析则 fail closed。Windows junction 指向根外时 `fs.read` 被 403。`CapabilitiesTest` 新增 junction 用例，Maven 124、Python 363。保留 RC.29 飞书启动器 Root/M1Port 及更早基线。
+RC.30 内容：在 RC.29 基础上修能力根静态绕过并加固门禁。`RunCapabilities` 用 `toRealPath()` 解析根和目标；目标不存在时递归解析最近已存在祖先，再把不存在的尾部拼回；无法解析则 fail closed。Windows junction 指向根外时 `fs.read` 被 403。`CapabilitiesTest` 新增 junction 用例，Maven 124、Python 363。`delivery_gate.py` 把 pytest 输出写入 `var/delivery/pytest.log`，并记录临时目录不能放在仓库 `var/` 下的边界。门禁 8/8、120s；保留 RC.29 飞书启动器 Root/M1Port 及更早基线。
 
 RC.29 内容：在 RC.28 基础上让 `tools/open-feishu-service.ps1` 支持 `-Root`、`-M1Port`，默认仓库根和 18080；`v2`、日志、pid、`.env`、M1 健康检查、M1 启动参数、`BANDI_M1_URL` 都使用参数。`-CheckOnly` 输出 M1 基地址。用 18094 实测 `-CheckOnly` 退出 0 并显示该地址。保留 RC.28 陈旧 pid 快速判定、RC.27 find_spec 及更早基线。Python 363、Maven 123、门禁 8/8。
 
