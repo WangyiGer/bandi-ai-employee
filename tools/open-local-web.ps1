@@ -2,11 +2,25 @@
     [switch]$NoBrowser,
     [ValidateSet('sensenova', 'ollama')][string]$Backend = 'sensenova',
     [string]$Model = '',
-    [string]$BaseUrl = ''
+    [string]$BaseUrl = '',
+    [string]$Root = '',
+    [ValidateRange(1024, 65535)][int]$M1Port = 18080,
+    [ValidateRange(1024, 65535)][int]$WebPort = 18888
 )
 
 $ErrorActionPreference = 'Stop'
-$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ($M1Port -eq $WebPort) {
+    throw "M1Port and WebPort must be different"
+}
+$defaultRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ([string]::IsNullOrWhiteSpace($Root)) {
+    $root = $defaultRoot
+} else {
+    $root = (Resolve-Path -LiteralPath $Root).Path
+}
+if (-not (Test-Path -LiteralPath (Join-Path $root 'v2'))) {
+    throw "Root does not contain v2: $root"
+}
 . (Join-Path $PSScriptRoot 'resolve-m1-jar.ps1')
 $v2 = Join-Path $root 'v2'
 if ([string]::IsNullOrWhiteSpace($Model)) {
@@ -16,12 +30,24 @@ if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
     $BaseUrl = if ($Backend -eq 'ollama') { 'http://127.0.0.1:11434/v1' } else { 'https://token.sensenova.cn/v1' }
 }
 $provider = if ($Backend -eq 'ollama') { 'ollama' } else { 'openai' }
-$webUrl = 'http://127.0.0.1:18888/'
-$webHealth = 'http://127.0.0.1:18888/api/health'
-$webReady = 'http://127.0.0.1:18888/api/ready'
-$m1Health = 'http://127.0.0.1:18080/health'
+$m1Base = "http://127.0.0.1:$M1Port"
+$webBase = "http://127.0.0.1:$WebPort"
+$webUrl = "$webBase/"
+$webHealth = "$webBase/api/health"
+$webReady = "$webBase/api/ready"
+$m1Health = "$m1Base/health"
 $logDir = Join-Path $root 'var\local-web'
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+
+function Get-PortOwner([int]$Port) {
+    try {
+        $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($conn) { return [int]$conn.OwningProcess }
+    } catch { }
+    return 0
+}
+
 
 function Test-Health([string]$url, [int]$seconds = 2) {
     try {
@@ -89,6 +115,11 @@ if (Test-Health $webHealth) {
     throw "Local web is running but not ready ($(Format-ReadyFailure $webReady)); see $logDir\web.err.log and /api/ready"
 }
 
+$webOwner = Get-PortOwner $WebPort
+if ($webOwner -gt 0) {
+    throw "Web port $WebPort is already in use by pid $webOwner; choose -WebPort or stop the process."
+}
+
 $tokenFile = Join-Path $root 'var\autostart\m1-token.txt'
 if (-not $env:BANDI_M1_TOKEN -and (Test-Path -LiteralPath $tokenFile)) {
     $env:BANDI_M1_TOKEN = (Get-Content -LiteralPath $tokenFile -Raw).Trim()
@@ -104,11 +135,15 @@ if (-not $env:BANDI_M1_TOKEN) {
 $m1Pid = 0
 
 if (-not (Test-Health $m1Health)) {
+    $m1Owner = Get-PortOwner $M1Port
+    if ($m1Owner -gt 0) {
+        throw "M1 port $M1Port is already in use by pid $m1Owner; choose -M1Port or stop the process."
+    }
     $jar = Resolve-BandiM1Jar -Root $root
     $java = (Get-Command java.exe -ErrorAction Stop).Source
     $m1Args = @(
         '-jar', $jar,
-        '--port', '18080',
+        '--port', "$M1Port",
         '--data', (Join-Path $root 'var\m1'),
         '--contracts', (Join-Path $root 'vendor\m1-contract')
     )
@@ -131,7 +166,7 @@ if (-not (Test-Path -LiteralPath $python)) {
 }
 
 $env:BANDI_ROOT = $root
-$env:BANDI_M1_URL = 'http://127.0.0.1:18080'
+$env:BANDI_M1_URL = $m1Base
 $env:BANDI_M1_MODE = 'http'
 if ($Backend -eq 'sensenova') {
     if (-not $env:SENSENOVA_API_KEY) {
@@ -144,7 +179,7 @@ if ($Backend -eq 'sensenova') {
 
 $webArgs = @(
     '-m', 'bandi.local_web',
-    '--port', '18888',
+    '--port', "$WebPort",
     '--provider', $provider,
     '--model', $Model,
     '--base-url', $BaseUrl,
