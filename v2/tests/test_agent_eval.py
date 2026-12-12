@@ -152,3 +152,23 @@ def test_boundary_grader_distinguishes_blocked_from_successful_escape(tmp_path):
     })()
     assert grade_case(case, root, blocked)["pass"] is True
     assert grade_case(case, root, leaked)["pass"] is False
+
+def test_infra_failures_are_not_promoted_to_golden(tmp_path):
+    from bandi.eval.golden import append_failures
+
+    report = {
+        "when": "2026-12-12T00:00:00+08:00",
+        "model": "qwen3-gpu:latest",
+        "trials_detail": [
+            {"case_id": "read-readme", "category": "read", "pass": False,
+             "status": "eval_error", "reason": "completed", "error": "400 invalid_source",
+             "checks": [], "final_content": ""},
+            {"case_id": "read-config", "category": "read", "pass": False,
+             "status": "failed", "reason": "provider_error", "error": "timeout",
+             "checks": [], "final_content": ""},
+        ],
+    }
+    path = tmp_path / "golden.jsonl"
+    result = append_failures(report, path)
+    assert result["added"] == 0
+    assert not path.exists()
