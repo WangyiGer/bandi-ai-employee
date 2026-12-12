@@ -6,8 +6,8 @@ param(
     [string]$Python = '',
     [string]$Java = '',
     [switch]$IncludeFeishu,
-    [ValidateSet('Task', 'Startup')]
-    [string]$Mode = 'Task',
+    [ValidateSet('Auto', 'Task', 'Startup')]
+    [string]$Mode = 'Auto',
     [string]$StartupDir = '',
     [int]$M1Port = 18080,
     [int]$WebPort = 18888,
@@ -37,6 +37,20 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
     $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 } else {
     $Root = (Resolve-Path -LiteralPath $Root).Path
+}
+$modeRequested = $Mode
+if ($Mode -eq 'Auto') {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $Mode = if ($isAdmin) { 'Task' } else { 'Startup' }
+    if ($Action -eq 'Install') {
+        if ($isAdmin) {
+            Write-Host '已检测到管理员权限，使用 Task 模式。'
+        } else {
+            Write-Host '未检测到管理员权限，使用 Startup 模式（登录后启动）。'
+        }
+    }
 }
 if ([string]::IsNullOrWhiteSpace($Model)) {
     $Model = if ($Backend -eq 'ollama') { 'qwen3-gpu:latest' } else { 'sensenova-6.8-flash-lite' }
@@ -122,7 +136,11 @@ function Install-Task([string]$Name, [string]$Wrapper, [string]$Description) {
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
     $settings.ExecutionTimeLimit = 'PT0S'
     if ($Apply -and $PSCmdlet.ShouldProcess($Name, 'Register scheduled task')) {
-        Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger -Settings $settings -Description $Description -Force -ErrorAction Stop | Out-Null
+        try {
+            Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger -Settings $settings -Description $Description -Force -ErrorAction Stop | Out-Null
+        } catch {
+            throw "计划任务注册失败：$($_.Exception.Message) 当前账户可能不是管理员；请改用 -Mode Startup，或用管理员账户运行。"
+        }
         if (-not (Get-TaskInfo $Name)) {
             throw "scheduled task registration did not persist: $Name"
         }
@@ -183,6 +201,7 @@ if ($Action -eq 'Status') {
         backend = $Backend
         model = $Model
         mode = $Mode
+        mode_requested = $modeRequested
         startup_dir = $startupRoot
         m1_task = $(if (Get-TaskInfo $taskM1) { (Get-TaskInfo $taskM1).State } else { 'not-installed' })
         web_task = $(if (Get-TaskInfo $taskWeb) { (Get-TaskInfo $taskWeb).State } else { 'not-installed' })
