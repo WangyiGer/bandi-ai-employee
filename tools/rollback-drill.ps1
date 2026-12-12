@@ -1,13 +1,43 @@
 param(
-    [string]$CandidateZip = (Join-Path (Split-Path -Parent $PSScriptRoot) 'var\releases\bandi-v1.0.0-rc.14.zip'),
-    [string]$PreviousZip = (Join-Path (Split-Path -Parent $PSScriptRoot) 'var\releases\bandi-v1.0.0-rc.13.zip'),
-    [string]$SourceDb = (Join-Path (Split-Path -Parent $PSScriptRoot) 'var\m1\m1.db'),
+    [string]$CandidateZip = '',
+    [string]$PreviousZip = '',
+    [string]$SourceDb = '',
     [string]$RunId = '',
     [int]$Port = 18095,
-    [string]$OutDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'var\rollback-drill')
+    [string]$OutDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($SourceDb)) {
+    $SourceDb = Join-Path $repoRoot 'var\m1\m1.db'
+}
+if ([string]::IsNullOrWhiteSpace($OutDir)) {
+    $OutDir = Join-Path $repoRoot 'var\rollback-drill'
+}
+
+# 默认取 var/releases 中 rc 编号最大的两个候选包，避免脚本写死旧版本。
+function Get-LatestReleaseZips {
+    $releaseRoot = Join-Path $repoRoot 'var\releases'
+    return @(Get-ChildItem -LiteralPath $releaseRoot -File -Filter 'bandi-v1.0.0-rc.*.zip' -ErrorAction Stop |
+        Where-Object { $_.BaseName -match '^bandi-v1\.0\.0-rc\.\d+$' } |
+        Sort-Object { [int](($_.BaseName -replace 'bandi-v1\.0\.0-rc\.', '')) } -Descending)
+}
+
+$zips = $null
+if ([string]::IsNullOrWhiteSpace($CandidateZip) -or [string]::IsNullOrWhiteSpace($PreviousZip)) {
+    $zips = Get-LatestReleaseZips
+    if ($zips.Count -lt 2) { throw "need at least two bandi-v1.0.0-rc.*.zip packages under var\releases" }
+}
+if ([string]::IsNullOrWhiteSpace($CandidateZip)) {
+    $CandidateZip = $zips[0].FullName
+}
+if ([string]::IsNullOrWhiteSpace($PreviousZip)) {
+    $candidatePath = (Resolve-Path -LiteralPath $CandidateZip).Path
+    $previous = $zips | Where-Object { $_.FullName -ne $candidatePath } | Select-Object -First 1
+    if (-not $previous) { throw "previous package not found next to candidate: $CandidateZip" }
+    $PreviousZip = $previous.FullName
+}
+
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $work = Join-Path $OutDir "run-$stamp"
 $dataDir = Join-Path $work 'data'

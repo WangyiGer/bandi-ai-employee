@@ -1,10 +1,19 @@
 param(
     [Parameter(Mandatory = $true)][string]$PackageZip,
-    [int]$Port = 18089
+    [int]$Port = 18089,
+    [string]$Python = ''
 )
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $work = Join-Path $repoRoot "var\verify-release"
+if ([string]::IsNullOrWhiteSpace($Python)) {
+    $venvPython = Join-Path $repoRoot "v2\.venv\Scripts\python.exe"
+    $Python = if (Test-Path -LiteralPath $venvPython) {
+        $venvPython
+    } else {
+        (Get-Command python.exe -ErrorAction Stop).Source
+    }
+}
 $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
 if ($listener) { throw "port $Port is already in use by pid $($listener.OwningProcess)" }
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
@@ -20,13 +29,27 @@ try {
         throw "package does not contain bandi-src.zip"
     }
 
-    $src = Join-Path $work "src"
+    $src = Join-Path $pkg.FullName "src"
     Expand-Archive -LiteralPath (Join-Path $pkg.FullName "bandi-src.zip") -DestinationPath $src
     $sourceHash = (Get-FileHash -LiteralPath (Join-Path $pkg.FullName "bandi-src.zip") -Algorithm SHA256).Hash
 
+    # 源码包解压到候选包根目录的 src 子目录；验证脚本必须能解析到包根 m1.jar。
+    . (Join-Path $src "tools\resolve-m1-jar.ps1")
+    $oldJar = $env:BANDI_M1_JAR
+    Remove-Item Env:\BANDI_M1_JAR -ErrorAction SilentlyContinue
+    try {
+        $resolvedJar = (Resolve-Path -LiteralPath (Resolve-BandiM1Jar -Root $src)).Path
+    } finally {
+        if (-not [string]::IsNullOrWhiteSpace($oldJar)) { $env:BANDI_M1_JAR = $oldJar }
+    }
+    $expectedJar = (Resolve-Path -LiteralPath (Join-Path $pkg.FullName "m1.jar")).Path
+    if ($resolvedJar -ne $expectedJar) {
+        throw "M1 jar resolver returned $resolvedJar, expected package root $expectedJar"
+    }
+
     Push-Location (Join-Path $src "v2")
     try {
-        $validateOutput = & python -m bandi.ops validate 2>&1
+        $validateOutput = & $Python -m bandi.ops validate 2>&1
         $validateExit = $LASTEXITCODE
     } finally {
         Pop-Location
@@ -65,6 +88,7 @@ try {
             ok = $true
             package = (Resolve-Path -LiteralPath $PackageZip).Path
             source_sha256 = $sourceHash
+            package_jar = $resolvedJar
             contract_validate = "ok"
             m1_status = $health.status
             contract_version = $health.contract_version
