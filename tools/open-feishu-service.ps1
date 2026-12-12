@@ -74,7 +74,8 @@ function Wait-Health([string]$url, [int]$seconds = 30) {
 function Test-LarkPython([string]$exe) {
     if ([string]::IsNullOrWhiteSpace($exe) -or -not (Test-Path -LiteralPath $exe)) { return $false }
     try {
-        & $exe -c 'import lark_oapi' 2>$null | Out-Null
+        $probe = 'import importlib.util,sys;sys.exit(0 if importlib.util.find_spec("lark_oapi") else 1)'
+        & $exe -c $probe 2>$null | Out-Null
         return ($LASTEXITCODE -eq 0)
     } catch {
         return $false
