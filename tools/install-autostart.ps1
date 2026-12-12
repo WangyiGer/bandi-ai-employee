@@ -17,6 +17,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# cmd.exe 在当前会话可能是 65001，也可能是 936；批处理用 UTF-8 + 显式 chcp，
+# VBS 用 UTF-16 LE（WScript 对 Unicode 脚本支持稳定），避免中文路径被按错编码解析。
+function Write-CmdFile([string]$Path, [string]$Content) {
+    $normalized = ($Content -replace "`r`n", "`n") -replace "`n", "`r`n"
+    [IO.File]::WriteAllText($Path, $normalized, (New-Object Text.UTF8Encoding($false)))
+}
+
+function Write-VbsFile([string]$Path, [string]$Content) {
+    $normalized = ($Content -replace "`r`n", "`n") -replace "`n", "`r`n"
+    [IO.File]::WriteAllText($Path, $normalized, [Text.Encoding]::Unicode)
+}
+
 if ([string]::IsNullOrWhiteSpace($Root)) {
     $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 } else {
@@ -104,7 +116,7 @@ function New-Wrapper([string]$Name, [string]$Content) {
         if ($Name -eq 'feishu.cmd') {
             New-Item -ItemType Directory -Path (Split-Path -Parent $feishuLog) -Force | Out-Null
         }
-        Set-Content -LiteralPath $path -Value $Content -Encoding Default
+        Write-CmdFile $path $Content
     }
     return $path
 }
@@ -133,7 +145,7 @@ sh.Run "cmd.exe /c " & Chr(34) & "$Wrapper" & Chr(34), 0, False
 "@
     if ($Apply -and $PSCmdlet.ShouldProcess($path, 'Write startup launcher')) {
         New-Item -ItemType Directory -Path $startupRoot -Force | Out-Null
-        Set-Content -LiteralPath $path -Value $content -Encoding Default
+        Write-VbsFile $path $content
         Write-Host "installed startup: $path"
     } else {
         Write-Host "[dry-run] would write startup launcher: $path -> $Wrapper"
@@ -227,6 +239,7 @@ if ($Apply) {
 
 $m1Wrapper = @"
 @echo off
+chcp 65001 >nul
 cd /d "$Root"
 set "BANDI_M1_TOKEN_FILE=$tokenPath"
 for /f "usebackq delims=" %%T in ("%BANDI_M1_TOKEN_FILE%") do set "BANDI_M1_TOKEN=%%T"
@@ -235,6 +248,7 @@ for /f "usebackq delims=" %%T in ("%BANDI_M1_TOKEN_FILE%") do set "BANDI_M1_TOKE
 
 $webWrapper = @"
 @echo off
+chcp 65001 >nul
 set "BANDI_ROOT=$Root"
 set "BANDI_M1_URL=http://127.0.0.1:$M1Port"
 set "BANDI_M1_MODE=http"
@@ -257,6 +271,7 @@ if ($Mode -eq 'Task') {
 if ($IncludeFeishu) {
     $feishuWrapper = @"
 @echo off
+chcp 65001 >nul
 set "BANDI_ROOT=$Root"
 set "BANDI_M1_URL=http://127.0.0.1:$M1Port"
 set "BANDI_M1_MODE=http"
