@@ -1,20 +1,22 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.25` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-13 在 RC.24 上让飞书启动器与自启动包装支持模型后端选择：`-Backend`、`-Model`、`-BaseUrl` 写入进程环境或 `feishu.cmd`，Ollama 包装不依赖 Sensetime Key；RC.25 用占位凭据通过 `-CheckOnly`，并在隔离 Root 检查两种包装。Python 363 / Maven 123；`var/releases/bandi-v1.0.0-rc.25.zip` 是当前代码的候选包。
+> 当前是 `v1.0.0-rc.26` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 2026-12-13 在 RC.25 上让自启动安装器默认 Auto：管理员走 Task，非管理员自动走 Startup 并给出提示；显式 Task 被拒时输出可操作错误。RC.26 用当前非管理员账户实测 Auto 生成三个 Startup 启动项。Python 363 / Maven 123；`var/releases/bandi-v1.0.0-rc.26.zip` 是当前代码的候选包。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.25.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.25/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.25/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.25/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.25/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 123 Maven / 门禁 8/8 / 飞书启动器后端选择 + 启动器端口/根目录参数 + 一键发布打包 + 自启动后端选择 + 模型后端选择 + 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.26.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.26/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.26/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.26/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.26/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 123 Maven / 门禁 8/8 / 自启动 Auto 权限自适应 + 飞书启动器后端选择 + 启动器端口/根目录参数 + 一键发布打包 + 自启动后端选择 + 模型后端选择 + 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.25 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.26 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+
+RC.26 内容：在 RC.25 基础上把 `install-autostart.ps1` 的 `-Mode` 默认改为 `Auto`：检测到管理员权限选 Task，否则选 Startup；`Status` 增加 `mode_requested`。当前非管理员环境实测 Auto 生成 M1/LocalWeb/Feishu 三个 VBS、未注册计划任务；显式 `-Mode Task` 退出 1 并提示改用 Startup。保留 RC.25 飞书启动器后端选择、RC.24 启动器端口/根目录参数及更早基线。Python 363、Maven 123、门禁 8/8。
 
 RC.25 内容：在 RC.24 基础上让 `tools/open-feishu-service.ps1` 支持 `-Backend sensenova|ollama`、`-Model`、`-BaseUrl`，在读取 `.env` 前写入 `FEISHU_AGENT_PROVIDER`、`FEISHU_AGENT_MODEL`、`FEISHU_AGENT_BASE_URL`；`install-autostart.ps1` 的 `feishu.cmd` 写入同一组值，Sensetime 额外写 `FEISHU_AGENT_API_KEY_ENV=SENSENOVA_API_KEY`。用占位 App 凭据验证 `-CheckOnly` 退出 0；隔离 Root 检查 Ollama 与 Sensetime 两种 `feishu.cmd`。保留 RC.24 启动器端口/根目录参数及更早基线。Python 363、Maven 123、门禁 8/8。
 
@@ -242,4 +244,4 @@ python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env --online --re
 - `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
-- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.25` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
+- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.26` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
