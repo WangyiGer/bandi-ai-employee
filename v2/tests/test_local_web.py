@@ -285,6 +285,48 @@ def test_develop_mode_uses_isolated_developer(tmp_path):
         service.close()
 
 
+class ReadyProbeProvider:
+    def probe(self, timeout):
+        return True, ""
+
+
+def test_ready_reports_model_dependency(tmp_path):
+    service = LocalTaskService(
+        runner=fake_runner, db_path=tmp_path / "tasks.db",
+        provider=ReadyProbeProvider(), provider_name="openai",
+    )
+    try:
+        ready = service.ready()
+        assert ready["ready"] is True
+        assert ready["status"] == "ready"
+        assert ready["checks"] == {"model": True, "m1": True, "halted": True}
+        assert ready["reasons"] == []
+    finally:
+        service.close()
+
+
+def test_http_ready_returns_503_when_model_down(tmp_path):
+    service = LocalTaskService(
+        runner=fake_runner, db_path=tmp_path / "tasks.db",
+        base_url="http://127.0.0.1:1/v1",
+    )
+    server = make_server(0, service)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ready", timeout=3)
+        assert error.value.code == 503
+        payload = json.loads(error.value.read())
+        assert payload["ready"] is False
+        assert payload["status"] == "not_ready"
+        assert "model" in payload["reasons"]
+    finally:
+        server.shutdown()
+        service.close()
+
+
 def test_http_health_and_submit(tmp_path):
     service = LocalTaskService(runner=fake_runner, db_path=tmp_path / "tasks.db")
     server = make_server(0, service)

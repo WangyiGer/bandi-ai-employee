@@ -770,6 +770,27 @@ class LocalTaskService:
             return {"feishu_ready": False, "feishu_age_seconds": None}
         return {"feishu_ready": age <= 30.0, "feishu_age_seconds": round(age, 1)}
 
+    def ready(self) -> dict:
+        """就绪探针：依赖可用且未被人工停机时返回 ready，否则返回 not_ready。"""
+        health = self.health()
+        checks = {
+            "model": bool(health["model_ready"]),
+            "m1": health["m1_ready"] is not False,
+            "halted": not bool(health["halted"]),
+        }
+        ready = all(checks.values())
+        reasons = [name for name, ok in checks.items() if not ok]
+        return {
+            "ready": ready,
+            "status": "ready" if ready else "not_ready",
+            "reasons": reasons,
+            "checks": checks,
+            "model_ready": health["model_ready"],
+            "m1_ready": health["m1_ready"],
+            "feishu_ready": health.get("feishu_ready"),
+            "halted": health["halted"],
+        }
+
     def health(self) -> dict:
         dependencies = self._dependencies()
         degraded = not dependencies["model_ready"] or dependencies["m1_ready"] is False
@@ -865,6 +886,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if path == "/api/health":
             return self._json(200, self.service.health())
+        if path == "/api/ready":
+            result = self.service.ready()
+            return self._json(200 if result["ready"] else 503, result)
         if path == "/api/halt":
             return self._json(200, self.service.halt_state())
         if path == "/api/progress":
