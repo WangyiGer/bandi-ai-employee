@@ -24,12 +24,12 @@ RC.4 内容：在 RC.3 的运行中取消基础上，新增 M1 可选 Bearer 鉴
 
 ## 2. 启动前必须提供
 
-以下四项缺一不可，未提供时只能做本机只读/审批演练，不能做真实飞书 UAT：
+以下三项缺一不可，未提供时只能做本机只读/审批演练，不能做真实飞书 UAT：
 
 1. `FEISHU_APP_ID`
 2. `FEISHU_APP_SECRET`
-3. 测试群 `chat_id`
-4. 审批人 `open_id`
+3. 测试群（机器人入群后，chat_id 由消息事件自动带出）
+4. 审批人 `open_id`（写入 `FEISHU_OPERATOR_ALLOWLIST`）
 
 另需一个可用的强模型 key，当前验证通过的是：
 
@@ -57,8 +57,7 @@ $env:BANDI_M1_TOKEN = "<set-in-environment>"
 $env:SENSENOVA_API_KEY = "<set-in-environment>"
 $env:FEISHU_APP_ID = "<test-app-id>"
 $env:FEISHU_APP_SECRET = "<test-app-secret>"
-$env:FEISHU_TEST_CHAT_ID = "<test-chat-id>"
-$env:FEISHU_APPROVER_OPEN_ID = "<approver-open-id>"
+$env:FEISHU_OPERATOR_ALLOWLIST = "<approver-open-id>"
 
 cd .\v2
 python -m bandi.local_web --port 18888 --provider openai `

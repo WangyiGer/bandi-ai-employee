@@ -1,6 +1,7 @@
 ﻿param(
     [switch]$CheckOnly,
-    [switch]$Stop
+    [switch]$Stop,
+    [string]$EnvFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,6 +13,20 @@ $outLog = Join-Path $logDir 'service-agent.log'
 $errLog = Join-Path $logDir 'service-agent.err.log'
 $m1Health = 'http://127.0.0.1:18080/health'
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+if ([string]::IsNullOrWhiteSpace($EnvFile)) { $EnvFile = Join-Path $logDir '.env' }
+if (Test-Path -LiteralPath $EnvFile) {
+    Get-Content -LiteralPath $EnvFile | ForEach-Object {
+        $line = $_.Trim()
+        if (-not $line -or $line.StartsWith('#')) { return }
+        if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+            $name = $Matches[1]
+            $value = $Matches[2].Trim().Trim('"').Trim("'")
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name, 'Process'))) {
+                Set-Item -Path "Env:$name" -Value $value
+            }
+        }
+    }
+}
 
 function Get-ServiceProcess {
     if (-not (Test-Path -LiteralPath $pidFile)) { return $null }
@@ -75,11 +90,22 @@ function Show-Missing([string[]]$names) {
     return $false
 }
 
-$defaults = @{
-    FEISHU_AGENT_PROVIDER = 'openai'
-    FEISHU_AGENT_MODEL = 'sensenova-6.8-flash-lite'
-    FEISHU_AGENT_BASE_URL = 'https://token.sensenova.cn/v1'
-    FEISHU_AGENT_API_KEY_ENV = 'SENSENOVA_API_KEY'
+$agentProvider = [Environment]::GetEnvironmentVariable('FEISHU_AGENT_PROVIDER', 'Process')
+if ([string]::IsNullOrWhiteSpace($agentProvider)) {
+    $agentProvider = 'openai'
+    Set-Item -Path 'Env:FEISHU_AGENT_PROVIDER' -Value $agentProvider
+}
+if ($agentProvider -eq 'ollama') {
+    $defaults = @{
+        FEISHU_AGENT_MODEL = 'qwen3:4b'
+        FEISHU_AGENT_BASE_URL = 'http://127.0.0.1:11434/v1'
+    }
+} else {
+    $defaults = @{
+        FEISHU_AGENT_MODEL = 'sensenova-6.8-flash-lite'
+        FEISHU_AGENT_BASE_URL = 'https://token.sensenova.cn/v1'
+        FEISHU_AGENT_API_KEY_ENV = 'SENSENOVA_API_KEY'
+    }
 }
 foreach ($name in $defaults.Keys) {
     if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name, 'Process'))) {
@@ -105,9 +131,11 @@ foreach ($name in @('FEISHU_APP_ID', 'FEISHU_APP_SECRET', 'FEISHU_OPERATOR_ALLOW
         $missing += $name
     }
 }
-$apiKeyEnv = [Environment]::GetEnvironmentVariable('FEISHU_AGENT_API_KEY_ENV', 'Process')
-if ($apiKeyEnv -and [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($apiKeyEnv, 'Process'))) {
-    $missing += $apiKeyEnv
+if ($agentProvider -eq 'openai') {
+    $apiKeyEnv = [Environment]::GetEnvironmentVariable('FEISHU_AGENT_API_KEY_ENV', 'Process')
+    if ($apiKeyEnv -and [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($apiKeyEnv, 'Process'))) {
+        $missing += $apiKeyEnv
+    }
 }
 if ($missing.Count -gt 0) {
     Show-Missing $missing | Out-Null
@@ -143,7 +171,13 @@ if ($CheckOnly) {
 }
 
 if (-not (Test-Health $m1Health)) {
-    $jar = Join-Path $root 'var\releases\v1.0.0-rc.6\m1.jar'
+    $jar = Join-Path $root 'm1\target\m1.jar'
+    if (-not (Test-Path -LiteralPath $jar)) {
+        $jar = Join-Path $root 'var\releases\v1.0.0-rc.14\m1.jar'
+    }
+    if (-not (Test-Path -LiteralPath $jar)) {
+        $jar = Join-Path $root 'var\releases\v1.0.0-rc.6\m1.jar'
+    }
     if (-not (Test-Path -LiteralPath $jar)) {
         $jar = Join-Path $root 'var\releases\v1.0.0-rc.5\m1.jar'
     }

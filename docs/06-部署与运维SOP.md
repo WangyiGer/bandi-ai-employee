@@ -8,7 +8,7 @@
 | 项 | 要求 |
 |---|---|
 | 系统 | Windows 10/11 或 Windows Server |
-| Python | 3.11+（本机 3.13） |
+| Python | 3.11+（本机 3.14.6） |
 | JDK | 17+（本机 `D:\develop\JDK17`） |
 | 依赖 | `python -m pip install -r v2\requirements.txt` |
 | 端口 | M1 默认 `127.0.0.1:18080`，只监听本机 |
