@@ -1,20 +1,22 @@
 # 10 · 发布与真实飞书 UAT 交接
 
 > 工程署名：WangyiGer
-> 当前是 `v1.0.0-rc.27` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-13 在 RC.26 上修飞书依赖探测：`Test-LarkPython` 用 `importlib.util.find_spec` 检查 `lark_oapi`，不再导入包；`-CheckOnly` 在占位凭据下 15 秒内退出 0。RC.27 保留 RC.26 的自启动 Auto 权限自适应。Python 363 / Maven 123；`var/releases/bandi-v1.0.0-rc.27.zip` 是当前代码的候选包。
+> 当前是 `v1.0.0-rc.28` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
+> 2026-12-13 在 RC.27 上修飞书服务陈旧 PID：`Get-ServiceProcess` 先用 `Get-Process` 判断 PID 是否存在，不存在就不查 CIM；当前陈旧 pid 下 `-CheckOnly` 观测从约 13.4s 降到约 8.2s。RC.28 保留 RC.27 的 find_spec 探测。Python 363 / Maven 123；`var/releases/bandi-v1.0.0-rc.28.zip` 是当前代码的候选包。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.27.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.27/release.json` |
-| M1 jar | `var/releases/v1.0.0-rc.27/m1.jar` | JDK 17；SHA-256 见 `release.json` |
-| 源码包 | `var/releases/v1.0.0-rc.27/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
-| 候选清单 | `var/releases/v1.0.0-rc.27/release.json` | `production_release=false` |
-| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 123 Maven / 门禁 8/8 / 飞书依赖探测修复 + 自启动 Auto 权限自适应 + 飞书启动器后端选择 + 启动器端口/根目录参数 + 一键发布打包 + 自启动后端选择 + 模型后端选择 + 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.28.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.28/release.json` |
+| M1 jar | `var/releases/v1.0.0-rc.28/m1.jar` | JDK 17；SHA-256 见 `release.json` |
+| 源码包 | `var/releases/v1.0.0-rc.28/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
+| 候选清单 | `var/releases/v1.0.0-rc.28/release.json` | `production_release=false` |
+| 验收记录 | `docs/07-验收记录.md` | 363 pytest / 123 Maven / 门禁 8/8 / 飞书陈旧 PID 快速判定 + 飞书依赖探测修复 + 自启动 Auto 权限自适应 + 飞书启动器后端选择 + 启动器端口/根目录参数 + 一键发布打包 + 自启动后端选择 + 模型后端选择 + 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.27 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.28 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+
+RC.28 内容：在 RC.27 基础上让 `open-feishu-service.ps1` 的 `Get-ServiceProcess` 先用廉价 `Get-Process -Id` 判断 pid 是否存在，陈旧 `service.pid` 不再触发 CIM 查询；进程存在时仍用 `Win32_Process` 命令行确认服务身份。当前陈旧 pid 13756 下 `-CheckOnly` 观测约 8.2s，退出 0。保留 RC.27 find_spec、RC.26 自启动 Auto、RC.25 飞书后端选择及更早基线。Python 363、Maven 123、门禁 8/8。
 
 RC.27 内容：在 RC.26 基础上把 `open-feishu-service.ps1` 的 `Test-LarkPython` 从导入 `lark_oapi` 改为 `importlib.util.find_spec`，只探测包存在，避免 `-CheckOnly` 触发导入副作用；`preflight.py` 原本已是同一口径。用占位 App 凭据实测 `-CheckOnly` 退出 0。保留 RC.26 自启动 Auto、RC.25 飞书后端选择、RC.24 启动器端口/根目录参数及更早基线。Python 363、Maven 123、门禁 8/8。
 
@@ -246,4 +248,4 @@ python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env --online --re
 - `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
-- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.27` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
+- Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.28` 已创建并推送，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。
