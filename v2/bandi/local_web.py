@@ -347,11 +347,11 @@ class LocalTaskService:
                 self._idle.notify_all()
             raise
 
-    def _publish(self, task_id: str) -> None:
+    def _publish(self, task_id: str, record: dict | None = None) -> None:
         if self.on_update is None:
             return
         try:
-            self.on_update(self.get(task_id))
+            self.on_update(record if record is not None else self.get(task_id))
         except Exception:  # noqa: BLE001 - 通知失败不能改写已提交的任务状态
             logger.exception("task update listener failed: task_id=%s", task_id)
 
@@ -490,7 +490,9 @@ class LocalTaskService:
             )
             if status in TERMINAL_STATUSES:
                 self._cancel_events.pop(task_id, None)
-        self._publish(task_id)
+            # 通知必须携带刚更新的记录，避免重读拿到旧状态导致审批卡漏发。
+            updated = self.store.get(task_id)
+        self._publish(task_id, updated)
 
     def _reconcile_m1_terminal(self, task_id: str, run_id: str | None) -> dict:
         """Pull a terminal M1 state back into the local task when an operation lost a race."""
