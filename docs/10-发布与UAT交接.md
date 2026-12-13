@@ -2,19 +2,19 @@
 
 > 工程署名：WangyiGer
 > 当前是 `v1.0.0-rc.32` 代码级候选，不是正式生产发布；没有真实 UAT 签字前不得打 `v1.0.0` tag。
-> 2026-12-13 在 RC.30 上完成发布清单自动化，RC.31 收口，RC.32 把发布说明生成与证据产物绑定打包进候选：`build-result.json` + verify/smoke/rollback `-OutFile` + `finalize-release.ps1` 生成 `release.json`；RC.31 候选包 16,893,624 字节、SHA-256 `8B7C113414EB551F33BA2BBD5B58759499918A0EAC084E20A5CA123A45BD9054`。Python 363 / Maven 124；`var/releases/bandi-v1.0.0-rc.31.zip` 是当前代码的候选包。
+> 2026-12-13 在 RC.30 上完成发布清单自动化，RC.31 收口，RC.32 把发布说明生成与证据产物绑定打包进候选：`build-result.json` + verify/smoke/rollback `-OutFile` + `finalize-release.ps1` 生成 `release.json`；RC.32 候选包 16,896,911 字节、SHA-256 `DFD7343F0306DB4FEB07B8E7227B7AA2C345837E62B0A53D1B1CBD19C8C8A608`。Python 363 / Maven 124；`var/releases/bandi-v1.0.0-rc.32.zip` 是当前代码的候选包。
 
 ## 1. 当前可交付物
 
 | 产物 | 路径 | 说明 |
 |---|---|---|
-| 候选包 | `var/releases/bandi-v1.0.0-rc.32.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.31/release.json` |
+| 候选包 | `var/releases/bandi-v1.0.0-rc.32.zip` | 最新 RC；字节数与 SHA-256 见 `var/releases/v1.0.0-rc.32/release.json` |
 | M1 jar | `var/releases/v1.0.0-rc.32/m1.jar` | JDK 17；SHA-256 见 `release.json` |
 | 源码包 | `var/releases/v1.0.0-rc.32/bandi-src.zip` | 源码归档；SHA-256 见 `release.json` |
 | 候选清单 | `var/releases/v1.0.0-rc.32/release.json` | `production_release=false` |
 | 验收记录 | `docs/07-验收记录.md` | 363 pytest / 124 Maven / 门禁 8/8 / 发布清单自动生成 + 能力根真实路径包含判断 + 飞书启动器根目录/M1 端口 + 飞书陈旧 PID 快速判定 + 飞书依赖探测修复 + 自启动 Auto 权限自适应 + 飞书启动器后端选择 + 启动器端口/根目录参数 + 一键发布打包 + 自启动后端选择 + 模型后端选择 + 启动器就绪门 + 发布工具自检 + M1 jar 解析 + 就绪探针 + 飞书预检 + 通知一致性修正 + P0/P1 + 双审 + 渐进授权 + Agent 评测集 |
 
-候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.29 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
+候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对候选包做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
 
 RC.32 内容：把发布说明生成与证据绑定打包进候选。`finalize-release.ps1` 在生成 `release.json` 前逐件校验 `m1.jar`、`bandi-src.zip`、候选包的字节数与 SHA-256，并要求 verify/smoke/rollback 指向同一候选包、源码包 SHA 与 verify 一致；随后自动写 `RELEASE-NOTES.md`。本版用 RC.32 五份证据自举，验证自动说明与清单一致。保留 RC.31 的短/长 HEAD 前缀比较、强制重打包替换旧 zip、门禁日志落盘、能力根真实路径判断和取消等待窗口。Python 363、Maven 124、门禁 8/8。
 
