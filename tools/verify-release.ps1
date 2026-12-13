@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$PackageZip,
     [int]$Port = 18089,
-    [string]$Python = ''
+    [string]$Python = '',
+    [string]$OutFile = ''
 )
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -84,7 +85,7 @@ try {
         if (-not $health -or $health.status -ne "ok") {
             throw "M1 health check failed: $($health | ConvertTo-Json -Compress)"
         }
-        [pscustomobject]@{
+        $result = [pscustomobject]@{
             ok = $true
             package = (Resolve-Path -LiteralPath $PackageZip).Path
             source_sha256 = $sourceHash
@@ -92,7 +93,13 @@ try {
             contract_validate = "ok"
             m1_status = $health.status
             contract_version = $health.contract_version
-        } | ConvertTo-Json -Compress
+        }
+        if (-not [string]::IsNullOrWhiteSpace($OutFile)) {
+            $outPath = [IO.Path]::GetFullPath($OutFile)
+            New-Item -ItemType Directory -Path (Split-Path -Parent $outPath) -Force | Out-Null
+            $result | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $outPath -Encoding UTF8
+        }
+        $result | ConvertTo-Json -Compress
     } finally {
         $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
         if ($conn) { Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue }

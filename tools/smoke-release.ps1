@@ -5,7 +5,8 @@ param(
     [int]$WebPort = 18891,
     [string]$Model = 'qwen3:4b',
     [string]$Python = '',
-    [int]$TaskTimeout = 240
+    [int]$TaskTimeout = 240,
+    [string]$OutFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -192,14 +193,25 @@ try {
 }
 
 if ($failure) {
-    [pscustomobject]@{
+    $failureResult = [pscustomobject]@{
         ok = $false
         error = $failure
         package = $PackageZip
         work_dir = $WorkDir
         task = $task
-    } | ConvertTo-Json -Depth 8 -Compress
+    }
+    if (-not [string]::IsNullOrWhiteSpace($OutFile)) {
+        $outPath = [IO.Path]::GetFullPath($OutFile)
+        New-Item -ItemType Directory -Path (Split-Path -Parent $outPath) -Force | Out-Null
+        $failureResult | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $outPath -Encoding UTF8
+    }
+    $failureResult | ConvertTo-Json -Depth 8 -Compress
     exit 1
 }
 
+if (-not [string]::IsNullOrWhiteSpace($OutFile)) {
+    $outPath = [IO.Path]::GetFullPath($OutFile)
+    New-Item -ItemType Directory -Path (Split-Path -Parent $outPath) -Force | Out-Null
+    $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $outPath -Encoding UTF8
+}
 $result | ConvertTo-Json -Depth 8 -Compress

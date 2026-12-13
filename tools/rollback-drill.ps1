@@ -4,7 +4,8 @@ param(
     [string]$SourceDb = '',
     [string]$RunId = '',
     [int]$Port = 18095,
-    [string]$OutDir = ''
+    [string]$OutDir = '',
+    [string]$OutFile = ''
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -198,6 +199,11 @@ try {
             bytes = (Get-Item -LiteralPath $drillDb).Length
         }
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $resultPath -Encoding UTF8
+    if (-not [string]::IsNullOrWhiteSpace($OutFile)) {
+        $outPath = [IO.Path]::GetFullPath($OutFile)
+        New-Item -ItemType Directory -Path (Split-Path -Parent $outPath) -Force | Out-Null
+        Copy-Item -LiteralPath $resultPath -Destination $outPath -Force
+    }
     Get-Content -LiteralPath $resultPath -Raw
 } finally {
     Stop-M1 $Port $null

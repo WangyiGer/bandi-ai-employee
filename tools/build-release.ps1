@@ -3,6 +3,7 @@ param(
     [string]$Commit = 'HEAD',
     [string]$M1Jar = '',
     [string]$OutDir = '',
+    [string]$ResultFile = '',
     [switch]$Force
 )
 
@@ -104,7 +105,7 @@ try {
         }
     }
 
-    [ordered]@{
+    $result = [ordered]@{
         version = $Version
         head = $commitHash
         source_entries = $tracked.Count
@@ -115,7 +116,15 @@ try {
             'bandi-src.zip' = Get-Artifact $srcZip
             "bandi-v$Version.zip" = Get-Artifact $packageZip
         }
-    } | ConvertTo-Json -Depth 6
+    }
+    if ([string]::IsNullOrWhiteSpace($ResultFile)) {
+        $ResultFile = Join-Path $releaseDir 'build-result.json'
+    } else {
+        $ResultFile = [IO.Path]::GetFullPath($ResultFile)
+        New-Item -ItemType Directory -Path (Split-Path -Parent $ResultFile) -Force | Out-Null
+    }
+    $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ResultFile -Encoding UTF8
+    $result | ConvertTo-Json -Depth 6
 } finally {
     Remove-Item -LiteralPath $stageSource, $stageCandidate -Recurse -Force -ErrorAction SilentlyContinue
 }
