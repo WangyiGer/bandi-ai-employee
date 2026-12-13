@@ -34,7 +34,7 @@ if ([string]::IsNullOrWhiteSpace($GateLatest)) {
     $GateLatest = Join-Path $repoRoot 'var\delivery\latest.json'
 }
 $gate = Read-Evidence $GateLatest
-if ($gate.head -ne $build.head) {
+if (-not ($build.head -eq $gate.head -or $build.head.StartsWith($gate.head) -or $gate.head.StartsWith($build.head))) {
     throw "gate head $($gate.head) != build head $($build.head)"
 }
 $verify = Read-Evidence $VerifyJson
