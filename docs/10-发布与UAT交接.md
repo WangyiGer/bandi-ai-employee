@@ -251,9 +251,10 @@ python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env --online --re
 
 ## 6. 当前阻塞
 
-- 飞书长连接已于 2026-12-07 12:39 恢复在线并持续刷新 `var\feishu-uat\service.heartbeat`；真实问答回卡仍需在单聊再发一条验证，U1–U7 尚未执行和签字。
+- 飞书长连接已用真实应用「AI应用」启动并在线；测试群「Bandi UAT 2026-12-13」已创建、机器人已入群，操作人 allowlist 已按该应用维度写入 `var\feishu-uat\.env`（未提交）。U1–U6 仍需操作人在群内实际发消息、点确认卡和审批卡；U7 的 M1 侧备份/恢复已完成（见 `07-验收记录.md` 2.57）。
 - Agent 写/危险审批卡及 `card.action.trigger` 续跑已完成代码和离线测试，但真实飞书回调、按钮权限与重试时序未验证。
-- `im:chat:readonly` 等列群权限仍缺，只能使用已捕获的单聊，不能主动列机器人所在群。
+- `im:chat:readonly` 可列出机器人所在群，测试群已可被机器人读取；但该 scope 仍不足以主动建群或管理成员，测试群由操作人账号创建。
+- 本机项目在 E: USB HDD，Python 逐文件导入会非常慢；启动脚本现支持 `BANDI_PYTHON` 指定 SSD 上的 venv（本次为 `D:\bandi-temp\venv\Scripts\python.exe`）。正式部署应把项目或至少 venv 放到本地 SSD。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
 - Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.32` 随本版推送创建，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。

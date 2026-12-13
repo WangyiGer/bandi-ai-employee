@@ -35,6 +35,24 @@ def test_backup_tree_uses_sqlite_backup_and_copies_files(tmp_path):
         restored.close()
 
 
+def test_backup_tree_skips_runtime_locks_and_secrets(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "feishu-service.lock").write_text("", encoding="utf-8")
+    (source / "service.pid").write_text("123", encoding="utf-8")
+    (source / ".env").write_text("SECRET=1", encoding="utf-8")
+    (source / "notes.txt").write_text("kept", encoding="utf-8")
+
+    destination = tmp_path / "backup"
+    result = backup_tree(source, destination)
+
+    assert not (destination / "feishu-service.lock").exists()
+    assert not (destination / "service.pid").exists()
+    assert not (destination / ".env").exists()
+    assert (destination / "notes.txt").read_text(encoding="utf-8") == "kept"
+    assert result["files"] == 1
+
+
 def test_backup_tree_rejects_destination_inside_source(tmp_path):
     source = tmp_path / "source"
     source.mkdir()

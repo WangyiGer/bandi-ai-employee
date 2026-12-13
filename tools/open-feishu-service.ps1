@@ -96,9 +96,10 @@ function Test-LarkPython([string]$exe) {
 }
 
 function Find-LarkPython {
-    $candidates = @(
-        (Join-Path $root 'v2\.venv\Scripts\python.exe')
-    )
+    $candidates = @()
+    $preferred = [Environment]::GetEnvironmentVariable('BANDI_PYTHON', 'Process')
+    if (-not [string]::IsNullOrWhiteSpace($preferred)) { $candidates += $preferred }
+    $candidates += (Join-Path $root 'v2\.venv\Scripts\python.exe')
     $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
     if ($cmd) { $candidates += $cmd.Source }
     $candidates += 'D:\develop\Python\python.exe'

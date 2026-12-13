@@ -13,7 +13,9 @@ param(
         'backups',
         'delivery',
         'ui-pagination',
-        'autostart'
+        'autostart',
+        'feishu-uat',
+        'tmp'
     )
 )
 $ErrorActionPreference = "Stop"

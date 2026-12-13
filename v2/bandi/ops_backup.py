@@ -70,6 +70,11 @@ def backup_tree(source: str | Path, destination: str | Path,
                 continue
             if path.name.endswith(("-wal", "-shm", "-journal")):
                 continue
+            # 锁文件会被运行中的服务独占打开，CopyFile2 会返回 WinError 6；
+            # .env 含凭据，不允许进入备份包。
+            if path.name.endswith((".lock", ".pid")) or path.name == ".env" or path.name.startswith(".env."):
+                skipped += 1
+                continue
             target = destination_path / relative
             if path.suffix == ".db":
                 try:
