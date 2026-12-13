@@ -94,6 +94,12 @@ try {
     Copy-Item -LiteralPath $srcZip -Destination (Join-Path $candidateRoot 'bandi-src.zip') -Force
     Copy-Item -LiteralPath (Join-Path $releaseDir 'm1.jar') -Destination (Join-Path $candidateRoot 'm1.jar') -Force
     $packageZip = Join-Path $OutDir "bandi-v$Version.zip"
+    if (Test-Path -LiteralPath $packageZip) {
+        if (-not $Force) {
+            throw "package already exists: $packageZip; pass -Force to replace it"
+        }
+        Remove-Item -LiteralPath $packageZip -Force
+    }
     [IO.Compression.ZipFile]::CreateFromDirectory(
         $stageCandidate, $packageZip, [IO.Compression.CompressionLevel]::Optimal, $false)
 
