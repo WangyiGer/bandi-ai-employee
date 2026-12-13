@@ -16,7 +16,7 @@
 
 候选包代码 HEAD 与构建证据以 `release.json` 为准；`tools/verify-release.ps1` 对 RC.29 做解包、源码校验和 jar 健康检查。`tools/smoke-release.ps1` 进一步从候选 zip 解包，独立端口启动 M1 + 本地 Web，跑一条 `qwen3-gpu:latest` 只读任务，再用 `/api/session/leave` 验证页面关闭后 Web 与本次启动的 M1 都退出。
 
-RC.31 内容：在 RC.30 基础上自动化发布清单。`build-release.ps1` 默认写 `build-result.json`；verify/smoke/rollback 支持 `-OutFile`；`finalize-release.ps1` 读五份证据，校验 HEAD/version，生成 artifacts、verification、blockers、evidence 和 `production_release=false`。用 RC.30 证据实测生成清单，三项产物字节与 SHA-256 与人工清单一致。Python 363、Maven 124、门禁 8/8、smoke 88.5s、回滚 47 events。保留 RC.30 能力根真实路径判断及更早基线。
+RC.31 内容：在 RC.30 基础上自动化发布清单。`build-release.ps1` 默认写 `build-result.json`；verify/smoke/rollback 支持 `-OutFile`；`finalize-release.ps1` 读五份证据，校验 HEAD/version，生成 artifacts、verification、blockers、evidence 和 `production_release=false`。用 RC.30 证据实测生成清单，三项产物字节与 SHA-256 与人工清单一致。Python 363、Maven 124、门禁 8/8、smoke 88.5s、回滚 47 events；取消用例等待窗口放宽到 30s。保留 RC.30 能力根真实路径判断及更早基线。
 
 RC.30 内容：在 RC.29 基础上修能力根静态绕过并加固门禁。`RunCapabilities` 用 `toRealPath()` 解析根和目标；目标不存在时递归解析最近已存在祖先，再把不存在的尾部拼回；无法解析则 fail closed。Windows junction 指向根外时 `fs.read` 被 403。`CapabilitiesTest` 新增 junction 用例，Maven 124、Python 363。`delivery_gate.py` 把 pytest 输出写入 `var/delivery/pytest.log`，并记录临时目录不能放在仓库 `var/` 下的边界。门禁 8/8、120s；保留 RC.29 飞书启动器 Root/M1Port 及更早基线。
 
