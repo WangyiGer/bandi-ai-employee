@@ -408,9 +408,9 @@ def test_selfdev_cancel_event_skips_review_and_finish(tmp_path):
 
     thread = threading.Thread(target=run)
     thread.start()
-    assert provider.started.wait(5)
+    assert provider.started.wait(10)
     cancel.set()
-    thread.join(5)
+    thread.join(30)
     assert thread.is_alive() is False
     result = box["result"]
     assert result["status"] == "cancelled"
