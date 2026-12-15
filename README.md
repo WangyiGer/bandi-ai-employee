@@ -19,14 +19,14 @@
 ## 2. 目录
 
 ```
-E:\Ai员工
+K:\Ai员工
 ├─ m1/                         Java M1 控制面（JDK HttpServer + Jackson + SQLite）
 │  ├─ pom.xml
 │  └─ src/main/java/com/bandi/m1/...
 ├─ v2/                         Python V2 编排层
 │  ├─ bandi/                   jcs / contract / m1client / dispatch / governance /
 │  │                           feishu / worker / scheduler
-│  ├─ tests/                   364 条 pytest
+│  ├─ tests/                   374 条 pytest
 │  ├─ delivery_gate.py         八步交付门禁
 │  └─ verify.py                两级验收（runtime + policy）
 ├─ console/readonly_console.py 只读控制台（tkinter，可 --json）
@@ -46,13 +46,24 @@ E:\Ai员工
 - Python 3.13+（本机 3.14.6）
 - Maven 3.9.9（已放在 `tools/apache-maven-3.9.9`，无需系统 PATH）
 
+换盘或换机后先跑一次体检（只读，不启动服务）：
+
+```powershell
+.\tools\doctor.ps1                                  # 人读表格
+.\tools\doctor.ps1 -Json -OutFile .\var\delivery\doctor.json
+```
+
+检查目录结构、venv、`lark_oapi`/`requests`/`pytest`、JDK、M1 jar、24 个契约哈希、`.env` 必填项、M1 健康、飞书心跳与最近入站消息、Git 状态；required 项失败时退出码 1。迁移步骤见 `docs/06-部署与运维SOP.md` 第 6 节。
+
+`tools\` 下的 `.ps1` 必须存成 UTF-8 with BOM：Windows PowerShell 5.1 会按 ANSI 读无 BOM 脚本，中文注释足以把函数体解析坏（第 7 节有实例）。自启动生成的 `feishu.cmd` 调用 `tools\open-feishu-service.ps1` 而不是直接起 Python，由启动器负责读 `var\feishu-uat\.env`。
+
 ### 3.2 跑测试
 
 ```powershell
 # Java：124 条 JUnit
 .\tools\mvn.ps1 -f .\m1\pom.xml -B test
 
-# Python：364 条 pytest
+# Python：374 条 pytest
 cd .\v2
 $env:PYTHONPATH = (Resolve-Path .)
 python -m pytest -q
@@ -146,8 +157,8 @@ DeepSeek 变量：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、
 # 确认 Ollama 已启动，模型已拉取
 ollama list
 
-cd E:\Ai员工
-$env:PYTHONPATH = "E:\Ai员工\v2"
+cd K:\Ai员工
+$env:PYTHONPATH = "K:\Ai员工\v2"
 python -m bandi.local_agent --task "读取 README.md，用一句话说明这个项目是什么。只读，不要修改任何文件。"
 ```
 
@@ -171,8 +182,8 @@ python -m bandi.local_agent `
 不依赖飞书、不需要 App ID/Secret，只在本机启动一个页面：
 
 ```powershell
-cd E:\Ai员工
-$env:PYTHONPATH = "E:\Ai员工\v2"
+cd K:\Ai员工
+$env:PYTHONPATH = "K:\Ai员工\v2"
 python -m bandi.local_web --port 18888
 ```
 
@@ -215,11 +226,11 @@ python -m bandi.local_web --port 18888 --m1-mode http `
 小臭屋可以审查自己的仓库，也可以在隔离副本里改代码、跑测试、产出补丁：
 
 ```powershell
-cd E:\Ai员工
-$env:PYTHONPATH = "E:\Ai员工\v2"
+cd K:\Ai员工
+$env:PYTHONPATH = "K:\Ai员工\v2"
 
 # 确定性审查；--no-tests 只做静态检查
-python -m bandi.selfdev review --root E:\Ai员工 --json --out .\var\selfdev\review-latest
+python -m bandi.selfdev review --root K:\Ai员工 --json --out .\var\selfdev\review-latest
 
 # 在 git worktree 里自开发；主工作区必须 clean
 python -m bandi.selfdev develop `
@@ -292,7 +303,7 @@ python -m bandi.selfdev develop `
 | 项 | 结果 |
 |---|---|
 | Java JUnit | 124 tests, 0 failures, 0 errors |
-| Python pytest | 364 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出、备份排除规则、M1 停止权与本地 Web 停机门、审批改参、run 级能力声明、能力根真实路径包含判断、不可信输入外发闸、最小 GenAI trace、日/月/agent 预算硬闸、双人审批、渐进授权、20 任务 Agent 评测集、飞书启动器根目录/M1 端口、飞书陈旧 PID 快速判定、飞书依赖探测、自启动 Auto 权限自适应、飞书启动器后端选择、启动器端口/根目录参数、一键发布打包 + 发布清单/说明自动生成 + 证据产物绑定校验、自启动后端选择、本地模型后端选择、启动器就绪门、发布工具自检、候选包 M1 jar 解析、本地 Web 就绪探针、飞书 UAT 预检与 allow-dot 边界） |
+| Python pytest | 374 passed（当前工作区，含本机 Web/Ollama、飞书 Agent 危险审批链与卡片回写、真实 M1 HTTP、审批恢复、任务取消/重试、强杀恢复、自查与自开发测试、调度器真实 Agent 挂起/恢复、页面关闭自动退出、备份排除规则、M1 停止权与本地 Web 停机门、审批改参、run 级能力声明、能力根真实路径包含判断、不可信输入外发闸、最小 GenAI trace、日/月/agent 预算硬闸、双人审批、渐进授权、20 任务 Agent 评测集、飞书启动器根目录/M1 端口、飞书陈旧 PID 快速判定、飞书依赖探测、自启动 Auto 权限自适应、飞书启动器后端选择、启动器端口/根目录参数、一键发布打包 + 发布清单/说明自动生成 + 证据产物绑定校验、自启动后端选择、本地模型后端选择、启动器就绪门、发布工具自检、候选包 M1 jar 解析、本地 Web 就绪探针、飞书 UAT 预检与 allow-dot 边界、PowerShell 脚本 BOM 与 Python 解析探针守门） |
 | 契约 golden | 14 fixtures 双端逐字节一致 |
 | runtime 验收 | 4/4 |
 | policy 验收 | 见 `var/verify/verify-*.json` 与门禁记录 |

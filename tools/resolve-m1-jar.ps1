@@ -1,4 +1,4 @@
-# 统一解析 M1 jar：开发目录、候选包根目录、源码包上级目录与 var/releases 自动回退。
+﻿# 统一解析 M1 jar：开发目录、候选包根目录、源码包上级目录与 var/releases 自动回退。
 # 只做只读路径探测；找不到时抛错，不启动任何进程。
 
 function Resolve-BandiM1Jar {

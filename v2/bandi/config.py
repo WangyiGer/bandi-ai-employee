@@ -32,6 +32,9 @@ FEISHU_LOG_LEVEL = os.environ.get("FEISHU_LOG_LEVEL", "INFO")
 FEISHU_OPERATOR_ALLOWLIST = os.environ.get("FEISHU_OPERATOR_ALLOWLIST", "")
 FEISHU_HEARTBEAT = Path(os.environ.get(
     "BANDI_FEISHU_HEARTBEAT", FEISHU_UAT_DIR / "service.heartbeat")).resolve()
+# 最近一条入站消息快照：用来区分「事件订阅没开」和「allowlist 拦了」。
+FEISHU_INBOUND = Path(os.environ.get(
+    "BANDI_FEISHU_INBOUND", FEISHU_UAT_DIR / "last-inbound.json")).resolve()
 
 
 def feishu_operator_allowlist() -> set[str]:

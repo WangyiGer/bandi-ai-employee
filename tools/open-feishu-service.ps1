@@ -30,6 +30,7 @@ if (-not [string]::IsNullOrWhiteSpace($BaseUrl)) {
     Set-Item -Path 'Env:FEISHU_AGENT_BASE_URL' -Value $BaseUrl
 }
 . (Join-Path $PSScriptRoot 'resolve-m1-jar.ps1')
+. (Join-Path $PSScriptRoot 'resolve-python.ps1')
 $v2 = Join-Path $root 'v2'
 $logDir = Join-Path $root 'var\feishu-uat'
 $pidFile = Join-Path $logDir 'service.pid'
@@ -84,29 +85,8 @@ function Wait-Health([string]$url, [int]$seconds = 30) {
     return $false
 }
 
-function Test-LarkPython([string]$exe) {
-    if ([string]::IsNullOrWhiteSpace($exe) -or -not (Test-Path -LiteralPath $exe)) { return $false }
-    try {
-        $probe = 'import importlib.util,sys;sys.exit(0 if importlib.util.find_spec("lark_oapi") else 1)'
-        & $exe -c $probe 2>$null | Out-Null
-        return ($LASTEXITCODE -eq 0)
-    } catch {
-        return $false
-    }
-}
-
 function Find-LarkPython {
-    $candidates = @()
-    $preferred = [Environment]::GetEnvironmentVariable('BANDI_PYTHON', 'Process')
-    if (-not [string]::IsNullOrWhiteSpace($preferred)) { $candidates += $preferred }
-    $candidates += (Join-Path $root 'v2\.venv\Scripts\python.exe')
-    $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
-    if ($cmd) { $candidates += $cmd.Source }
-    $candidates += 'D:\develop\Python\python.exe'
-    foreach ($candidate in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
-        if (Test-LarkPython $candidate) { return $candidate }
-    }
-    return $null
+    return (Resolve-BandiPython -Root $root -RequireLark)
 }
 
 function Show-Missing([string[]]$names) {

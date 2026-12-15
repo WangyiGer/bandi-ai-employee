@@ -1,7 +1,7 @@
 """CLI：自审查 / 自开发。
 
 示例：
-  python -m bandi.selfdev review --root E:\\Ai员工
+  python -m bandi.selfdev review --root <repo>
   python -m bandi.selfdev review --no-tests --json
   python -m bandi.selfdev develop --requirement "给健康检查补一个测试" --model qwen3:4b --m1-mode http
 """

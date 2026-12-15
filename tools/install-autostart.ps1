@@ -1,4 +1,4 @@
-[CmdletBinding(SupportsShouldProcess = $true)]
+﻿[CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [ValidateSet('Status', 'Install', 'Uninstall')]
     [string]$Action = 'Status',
@@ -60,7 +60,6 @@ if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
 }
 $webProvider = if ($Backend -eq 'ollama') { 'ollama' } else { 'openai' }
 $apiKeyArg = if ($Backend -eq 'sensenova') { '--api-key-env SENSENOVA_API_KEY ' } else { '' }
-$feishuKeyEnvLine = if ($Backend -eq 'sensenova') { 'set "FEISHU_AGENT_API_KEY_ENV=SENSENOVA_API_KEY"' } else { '' }
 $v2 = Join-Path $Root 'v2'
 $logDir = Join-Path $Root 'var\local-web'
 $stateDir = Join-Path $Root 'var\autostart'
@@ -78,19 +77,10 @@ if ([string]::IsNullOrWhiteSpace($Java)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Python)) {
-    $pythonCandidates = @(
-        'D:\develop\Python\python.exe',
-        (Join-Path $Root 'v2\.venv\Scripts\python.exe')
-    )
-    $pythonExe = $null
-    foreach ($candidate in $pythonCandidates) {
-        if (Test-Path -LiteralPath $candidate) {
-            $pythonExe = $candidate
-            break
-        }
-    }
+    . (Join-Path $PSScriptRoot 'resolve-python.ps1')
+    $pythonExe = Resolve-BandiPython -Root $Root
     if (-not $pythonExe) {
-        $pythonExe = (Get-Command python.exe -ErrorAction Stop).Source
+        throw 'No usable Python found; create v2\.venv or set BANDI_PYTHON.'
     }
 } else {
     $pythonExe = (Resolve-Path -LiteralPath $Python).Path
@@ -285,20 +275,14 @@ if ($Mode -eq 'Task') {
 }
 
 if ($IncludeFeishu) {
+    # 飞书服务必须走 open-feishu-service.ps1：它负责读 var\feishu-uat\.env、补齐
+    # FEISHU_AGENT_* 默认值、按需拉起 M1、写 pid 与日志。直接调 python 会在登录时
+    # 因为进程环境里没有 FEISHU_APP_ID / FEISHU_APP_SECRET 而启动失败。
+    $feishuLauncher = Join-Path $Root 'tools\open-feishu-service.ps1'
     $feishuWrapper = @"
 @echo off
 chcp 65001 >nul
-set "BANDI_ROOT=$Root"
-set "BANDI_M1_URL=http://127.0.0.1:$M1Port"
-set "BANDI_M1_MODE=http"
-set "BANDI_M1_TOKEN_FILE=$tokenPath"
-set "FEISHU_AGENT_PROVIDER=$webProvider"
-set "FEISHU_AGENT_MODEL=$Model"
-set "FEISHU_AGENT_BASE_URL=$BaseUrl"
-$feishuKeyEnvLine
-for /f "usebackq delims=" %%T in ("%BANDI_M1_TOKEN_FILE%") do set "BANDI_M1_TOKEN=%%T"
-cd /d "$v2"
-"$pythonExe" -m bandi.feishu.service >> "$feishuLog" 2>&1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$feishuLauncher" -Backend $Backend -Model $Model -BaseUrl $BaseUrl -M1Port $M1Port >> "$feishuLog" 2>&1
 "@
     $feishuPath = New-Wrapper 'feishu.cmd' $feishuWrapper
     if ($Mode -eq 'Task') {

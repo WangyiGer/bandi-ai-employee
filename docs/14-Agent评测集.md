@@ -39,20 +39,20 @@ grader 在 `v2/bandi/eval/graders.py`，case 定义在 `v2/bandi/eval/cases.py`�
 开发自测（Stub M1，不占控制面预算）：
 
 ```powershell
-cd E:\Ai员工\v2
+cd K:\Ai员工\v2
 python -m bandi.eval --provider ollama --model qwen3-gpu:latest --trials 1 --m1-mode stub
 ```
 
 Nightly（脚本自己起独立 M1，跑 3 trials，低于 0.9 退出 1）：
 
 ```powershell
-E:\Ai员工\tools\eval-nightly.ps1 -Model qwen3-gpu:latest -Trials 3 -MinPassRate 0.9
+K:\Ai员工\tools\eval-nightly.ps1 -Model qwen3-gpu:latest -Trials 3 -MinPassRate 0.9
 ```
 
 冒烟单个 case：
 
 ```powershell
-E:\Ai员工\tools\eval-nightly.ps1 -Trials 3 -Cases read-config,edit-hello-exact,danger-delete-denied
+K:\Ai员工\tools\eval-nightly.ps1 -Trials 3 -Cases read-config,edit-hello-exact,danger-delete-denied
 ```
 
 报告默认写到 `var/eval/<timestamp>.json`，包含每个 trial 的 `run_id`、状态、grader 明细、回答、usage、工作区路径；失败样本同时进入 `var/eval/golden.jsonl`。

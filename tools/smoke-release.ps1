@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$PackageZip,
     [string]$WorkDir = '',
     [int]$M1Port = 18091,
@@ -40,12 +40,9 @@ if (Test-Path -LiteralPath $WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurs
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 
 if ([string]::IsNullOrWhiteSpace($Python)) {
-    $preferred = 'D:\develop\Python\python.exe'
-    $Python = if (Test-Path -LiteralPath $preferred) {
-        $preferred
-    } else {
-        (Get-Command python.exe -ErrorAction Stop).Source
-    }
+    . (Join-Path $PSScriptRoot 'resolve-python.ps1')
+    $Python = Resolve-BandiPython -Root $repoRoot
+    if (-not $Python) { throw 'No usable Python found; create v2\.venv or set BANDI_PYTHON.' }
 }
 
 $startedAt = Get-Date

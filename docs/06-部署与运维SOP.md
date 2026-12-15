@@ -2,6 +2,7 @@
 
 > 只记录操作步骤和变量名，不记录真实密钥。
 > 当前状态：代码级适配完成；已提供 Windows 计划任务/启动文件夹安装脚本，启动文件夹模式已验证，真实目标机计划任务安装待执行；真实飞书租户、DeepSeek key、目标服务器仍未提供。
+> 2026-12-15：项目已从 `E:\Ai员工` 迁到 `K:\Ai员工`，换盘后按第 6 节重建 venv 并通过 `tools\doctor.ps1` 体检。
 
 ## 1. 前置条件
 
@@ -10,9 +11,9 @@
 | 系统 | Windows 10/11 或 Windows Server |
 | Python | 3.11+（本机 3.14.6） |
 | JDK | 17+（本机 `D:\develop\JDK17`） |
-| 依赖 | `python -m pip install -r v2\requirements.txt` |
+| 依赖 | `python -m pip install -r v2\requirements.txt`，pytest 另外装 |
 | 端口 | M1 默认 `127.0.0.1:18080`，只监听本机 |
-| 数据 | `E:\Ai员工\var`，不要放进代码目录或同步盘 |
+| 数据 | `K:\Ai员工\var`，不要放进代码目录或同步盘 |
 
 ## 2. 配置
 
@@ -43,8 +44,8 @@ BANDI_SCHEDULER_AGENT=0
 校验（不连接飞书）：
 
 ```powershell
-cd E:\Ai员工
-$env:PYTHONPATH = "E:\Ai员工\v2"
+cd K:\Ai员工
+$env:PYTHONPATH = "K:\Ai员工\v2"
 python -m bandi.ops validate
 python -m bandi.ops validate --feishu --model
 ```
@@ -75,8 +76,8 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:18888/api/ready
 3. 启动飞书网关 + 调度循环（会阻塞）：
 
 ```powershell
-cd E:\Ai员工
-$env:PYTHONPATH = "E:\Ai员工\v2"
+cd K:\Ai员工
+$env:PYTHONPATH = "K:\Ai员工\v2"
 python -m bandi.feishu.service
 ```
 
@@ -96,7 +97,7 @@ python -m bandi.feishu.service
 # 实际安装 Bandi-M1 / Bandi-LocalWeb
 .\tools\install-autostart.ps1 -Action Install -Apply
 
-# 连同飞书服务安装（需已配置 FEISHU_* 环境变量）
+# 连同飞书服务安装（飞书包装器会自行读取 var\feishu-uat\.env）
 .\tools\install-autostart.ps1 -Action Install -Apply -IncludeFeishu
 
 # 卸载计划任务和包装脚本
@@ -104,6 +105,8 @@ python -m bandi.feishu.service
 ```
 
 脚本在 `var\autostart\` 生成 `m1.cmd`、`web.cmd`，勾选 `-IncludeFeishu` 时再生成 `feishu.cmd`；包装器会从 `var\autostart\m1-token.txt` 读取同一个 `BANDI_M1_TOKEN`，避免把 token 写进命令行或仓库。`-Apply` 首次安装时会生成随机 token 文件；该文件属于运行时密钥，必须限制为当前服务账号可读，不能提交 Git。其他密钥（`SENSENOVA_API_KEY`、`FEISHU_*`）仍需提前放在服务账号的用户环境变量中，脚本只检查，不打印也不落盘。计划任务使用当前用户登录触发，失败后重试 3 次，执行时间不设上限。
+
+`feishu.cmd` 不直接调 `python -m bandi.feishu.service`，而是 `powershell.exe -File tools\open-feishu-service.ps1`：登录时进程环境里没有 `FEISHU_APP_ID` / `FEISHU_APP_SECRET`，直接起 Python 会在 `transport` 抛 `NotWiredError`。启动器负责读 `var\feishu-uat\.env`、补齐 `FEISHU_AGENT_*` 默认值、M1 不健康时先拉起 M1、写 `service.pid` 与日志，幂等且已运行时不重复启动。飞书包装器的验证方式是把同一行命令追加 `-CheckOnly` 后用 `cmd /c` 跑通，不必真的连飞书。
 
 注意：这是“登录时自启动”的计划任务，不是 NSSM/Windows Service 系统服务；真实目标机仍需验证注销/重启后的启动、日志轮转和失败告警。
 
@@ -147,3 +150,38 @@ python -m bandi.ops recover
 - `mail.send` / `db.drop` 只执行审批链 + stub，不接真实凭据。
 - 长连接断线由 `lark-oapi` 自身重连；应用层未额外做指数退避。
 - 已提供 `tools/install-autostart.ps1` 计划任务/启动文件夹安装脚本（默认 dry-run）；当前非管理员账户注册计划任务被拒绝，启动文件夹模式已验证；NSSM/Windows Service 安装脚本仍未做。
+
+## 6. 换盘/换机迁移清单
+
+搬目录后 Git 历史、源码、契约和 `var` 数据都能跟着走，但下面四类东西会失效，按顺序重建：
+
+1. **venv 必须重建**。`.venv` 被 `.gitignore` 排除，复制时通常不会带走；即使带走，`pyvenv.cfg` 与 `Scripts` 里的入口脚本也绑定旧路径。
+
+   ```powershell
+   & 'D:\develop\Python\python.exe' -m venv K:\Ai员工\v2\.venv
+   & 'K:\Ai员工\v2\.venv\Scripts\python.exe' -m pip install -r K:\Ai员工\v2\requirements.txt pytest
+   ```
+
+2. **凭据文件确认在位**（不进 Git，必须手工带过去）：`var\feishu-uat\.env`、`var\autostart\m1-token.txt`。两份里的 `BANDI_M1_TOKEN` 必须一致。
+3. **重新注册自启动**（如果之前装过）：`tools\install-autostart.ps1 -TaskPrefix Bandi` 生成的包装器写的是绝对路径，换盘后要卸载重装；非管理员账户仍只能用启动文件夹模式。
+4. **体检 + 回归**：
+
+   ```powershell
+   .\tools\doctor.ps1 -OutFile .\var\delivery\doctor.json
+   cd .\v2; .\.venv\Scripts\python.exe -m pytest -q
+   ```
+
+`tools\doctor.ps1` 覆盖：目录结构、venv、`lark_oapi`/`requests`/`pytest`、JDK、M1 jar、24 个契约哈希、`.env` 必填项、M1 健康、飞书心跳与最近入站消息、Git 状态。required 项失败时退出码 1，可直接接进发布门禁。
+
+换盘经验：如果项目放在机械盘或慢速 USB 盘上，`import lark_oapi` 会因为逐文件 stat 卡几十秒甚至看起来像死锁（本次在 E: USB HDD 上实测超过 56 秒未完成）。把项目放到本地 SSD（本次 K: 盘），同一导入降到约 4.7 秒。启动脚本的 Python 解析已统一为 `tools\resolve-python.ps1`：`BANDI_PYTHON` → `v2\.venv` → PATH → 已知安装位置。
+
+## 7. PowerShell 脚本编码约定（Windows PowerShell 5.1 必读）
+
+仓库里带中文的 `.ps1` 必须保存为 **UTF-8 with BOM**。5.1 读无 BOM 脚本时按 ANSI 解码，中文注释会被解成乱码字节，足够把后面的函数体解析坏：本次 `tools\resolve-m1-jar.ps1` 就是这样在 5.1 下报 `Cannot bind argument to parameter 'LiteralPath' because it is null`，同一文件在 PowerShell 7 下正常。
+
+两条配套规则：
+
+1. 新增或修改 `.ps1` 后，用 `v2\tests\test_tooling_hygiene.py` 兜底：它会扫全仓 `.ps1`，只要含非 ASCII 字节却没有 BOM 就失败。
+2. 从 PowerShell 调原生 exe 传字符串参数时，别在参数里放双引号。5.1 会把双引号剥掉，`python -c "...find_spec("lark_oapi")..."` 到 Python 手里变成 `find_spec(lark_oapi)` → `NameError` → 退出码 1，看起来像「依赖没装」。`tools\resolve-python.ps1` 的探针因此统一用单引号（`''lark_oapi''`），`test_python_probe_in_resolver_avoids_double_quotes` 守这条。
+
+验证方式：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\doctor.ps1` 与 `-File .\tools\install-autostart.ps1 -Action Status` 都要在 5.1 下跑通，不能只在 PowerShell 7 里过。

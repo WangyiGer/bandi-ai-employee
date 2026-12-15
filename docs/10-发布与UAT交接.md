@@ -254,7 +254,7 @@ python -m bandi.feishu.preflight --env-file ..\var\feishu-uat\.env --online --re
 - 飞书长连接已用真实应用「AI应用」启动并在线；测试群「Bandi UAT 2026-12-13」已创建、机器人已入群，操作人 allowlist 已按该应用维度写入 `var\feishu-uat\.env`（未提交）。U1–U6 仍需操作人在群内实际发消息、点确认卡和审批卡；U7 的 M1 侧备份/恢复已完成（见 `07-验收记录.md` 2.57）。
 - Agent 写/危险审批卡及 `card.action.trigger` 续跑已完成代码和离线测试，但真实飞书回调、按钮权限与重试时序未验证。
 - `im:chat:readonly` 可列出机器人所在群，测试群已可被机器人读取；但该 scope 仍不足以主动建群或管理成员，测试群由操作人账号创建。
-- 本机项目在 E: USB HDD，Python 逐文件导入会非常慢；启动脚本现支持 `BANDI_PYTHON` 指定 SSD 上的 venv（本次为 `D:\bandi-temp\venv\Scripts\python.exe`）。正式部署应把项目或至少 venv 放到本地 SSD。
+- 2026-12-15 项目已迁到 `K:\Ai员工`（本地 SSD），换盘后 venv 已重建、`tools\doctor.ps1` 必需项全过、Python 364 passed（41.5s）。`import lark_oapi` 从 E: USB HDD 上的 56 秒以上降到约 4.7 秒，之前“导入卡死”的根因就是慢盘，不再是环境未知问题。启动脚本的 Python 解析统一走 `tools\resolve-python.ps1`，`BANDI_PYTHON` 仍可覆盖。
 - 目标 Windows 机器的服务化、开机自启、计划任务备份和正式部署尚未执行；本机只完成启动项隔离演练与发布包回滚演练（见 `07-验收记录.md` 2.29/2.31）。
 - 因此 `release.json` 仍为 `production_release=false`，不得对外宣称正式发布。
 - Git 远端已配置为 `git@github.com:WangyiGer/bandi-ai-employee.git`（private），`master` 已推送；候选 tag `v1.0.0-rc.32` 随本版推送创建，指向本版最终提交。正式 `v1.0.0` tag 仍未打，等待真实 UAT 签字。

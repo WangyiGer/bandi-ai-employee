@@ -30,6 +30,7 @@ from ..worker.tools.executor import ToolExecutor
 from .dedup import EventDedup
 from .gateway import FeishuGateway
 from .instance_lock import AlreadyRunning, InstanceLock
+from .log_quiet import install as install_log_quiet
 from .outbox import CardOutbox, DeadletterStore
 from .transport import LarkTransport
 
@@ -120,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="只校验配置，不连接飞书")
     parser.add_argument("--tick-interval", type=float, default=1.0)
     args = parser.parse_args(argv)
+
+    install_log_quiet()
 
     result = validate(require_feishu=True, require_model=False,
                       require_m1_token=True)

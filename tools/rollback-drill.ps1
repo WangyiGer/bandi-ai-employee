@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$CandidateZip = '',
     [string]$PreviousZip = '',
     [string]$SourceDb = '',

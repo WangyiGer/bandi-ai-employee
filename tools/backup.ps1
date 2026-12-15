@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$Destination,
     [string]$Source = (Join-Path (Split-Path -Parent $PSScriptRoot) "var"),
     [string[]]$Exclude = @(

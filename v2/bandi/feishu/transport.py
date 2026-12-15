@@ -151,5 +151,6 @@ class LarkTransport:
             verification_token=config.FEISHU_VERIFICATION_TOKEN,
             operator_allowlist=config.feishu_operator_allowlist(),
             log_level=self._log_level(),
+            inbound_path=config.FEISHU_INBOUND,
         )
         connection.run()

@@ -160,9 +160,10 @@ if (-not (Test-Health $m1Health)) {
     }
 }
 
-$python = 'D:\develop\Python\python.exe'
-if (-not (Test-Path -LiteralPath $python)) {
-    $python = (Get-Command python.exe -ErrorAction Stop).Source
+. (Join-Path $PSScriptRoot 'resolve-python.ps1')
+$python = Resolve-BandiPython -Root $root
+if (-not $python) {
+    throw 'No usable Python found; create v2\.venv or set BANDI_PYTHON.'
 }
 
 $env:BANDI_ROOT = $root

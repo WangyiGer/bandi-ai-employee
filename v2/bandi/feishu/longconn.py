@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -24,7 +26,7 @@ class LarkLongConnection:
     def __init__(self, *, app_id: str, app_secret: str, gateway, lark_module: Any,
                  domain: str = "https://open.feishu.cn", encrypt_key: str = "",
                  verification_token: str = "", operator_allowlist: set[str] | None = None,
-                 log_level: Any = None):
+                 log_level: Any = None, inbound_path: str | Path | None = None):
         self.app_id = app_id
         self.app_secret = app_secret
         self.gateway = gateway
@@ -34,6 +36,7 @@ class LarkLongConnection:
         self.verification_token = verification_token
         self.operator_allowlist = {item for item in (operator_allowlist or set()) if item}
         self.log_level = log_level
+        self.inbound_path = Path(inbound_path) if inbound_path else None
 
     # ---------- 事件转换 ----------
 
@@ -90,13 +93,41 @@ class LarkLongConnection:
     def _allowed(self, open_id: str) -> bool:
         return not self.operator_allowlist or open_id in self.operator_allowlist
 
+    def _record_inbound(self, payload: dict[str, Any], *, allowed: bool) -> None:
+        """记录最近一条入站消息：UAT 时用来判断卡片链路卡在哪一段。"""
+        if self.inbound_path is None:
+            return
+        try:
+            previous: dict[str, Any] = {}
+            if self.inbound_path.exists():
+                previous = json.loads(self.inbound_path.read_text(encoding="utf-8")) or {}
+                if not isinstance(previous, dict):
+                    previous = {}
+            event = payload.get("event") or {}
+            message = event.get("message") or {}
+            sender = (event.get("sender") or {}).get("sender_id") or {}
+            record = {
+                "ts": time.time(),
+                "total": int(previous.get("total") or 0) + 1,
+                "event_id": (payload.get("header") or {}).get("event_id", ""),
+                "chat_id": message.get("chat_id", ""),
+                "sender_open_id": sender.get("open_id", ""),
+                "allowed": bool(allowed),
+            }
+            self.inbound_path.parent.mkdir(parents=True, exist_ok=True)
+            self.inbound_path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        except (OSError, ValueError):
+            logger.warning("cannot record inbound state: %s", self.inbound_path)
+
     def _on_message(self, event: Any) -> None:
         payload = self.message_event_to_dict(event)
         sender = payload["event"]["sender"]
         open_id = sender["sender_id"]["open_id"]
         if sender.get("sender_type") == "app":
             return
-        if not self._allowed(open_id):
+        allowed = self._allowed(open_id)
+        self._record_inbound(payload, allowed=allowed)
+        if not allowed:
             logger.warning("feishu message ignored: sender %s not in allowlist", open_id)
             return
         try:
