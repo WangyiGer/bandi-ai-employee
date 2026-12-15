@@ -163,7 +163,13 @@ python -m bandi.ops recover
    ```
 
 2. **凭据文件确认在位**（不进 Git，必须手工带过去）：`var\feishu-uat\.env`、`var\autostart\m1-token.txt`。两份里的 `BANDI_M1_TOKEN` 必须一致。
-3. **重新注册自启动**（如果之前装过）：`tools\install-autostart.ps1 -TaskPrefix Bandi` 生成的包装器写的是绝对路径，换盘后要卸载重装；非管理员账户仍只能用启动文件夹模式。
+3. **重新注册自启动和桌面快捷方式**（如果之前装过）：`tools\install-autostart.ps1 -TaskPrefix Bandi` 与桌面 `.lnk` 里都是绝对路径，换盘后要重勾；非管理员账户仍只能用启动文件夹模式。快捷方式重装一条命令：
+
+   ```powershell
+   .\tools\install-desktop-shortcut.ps1
+   ```
+
+   它默认把「AI员工项目」指向 `tools\open-local-web.ps1`，目标工作目录是本仓库根；`var\assets\bandi.ico` 不存在时按深色金色主视觉自动生成（`-NoIcon` 可跳过，`-Name` 可改快捷方式名）。
 4. **体检 + 回归**：
 
    ```powershell

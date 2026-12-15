@@ -57,6 +57,12 @@ K:\Ai员工
 
 `tools\` 下的 `.ps1` 必须存成 UTF-8 with BOM：Windows PowerShell 5.1 会按 ANSI 读无 BOM 脚本，中文注释足以把函数体解析坏（第 7 节有实例）。自启动生成的 `feishu.cmd` 调用 `tools\open-feishu-service.ps1` 而不是直接起 Python，由启动器负责读 `var\feishu-uat\.env`。
 
+桌面快捷方式（换盘后重跑即可，会顺带生成 `var\assets\bandi.ico`）：
+
+```powershell
+.\tools\install-desktop-shortcut.ps1
+```
+
 ### 3.2 跑测试
 
 ```powershell
