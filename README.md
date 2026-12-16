@@ -19,7 +19,7 @@
 ## 2. 目录
 
 ```
-K:\Ai员工
+D:\WangyiGer\AI员工
 ├─ m1/                         Java M1 控制面（JDK HttpServer + Jackson + SQLite）
 │  ├─ pom.xml
 │  └─ src/main/java/com/bandi/m1/...
@@ -163,8 +163,8 @@ DeepSeek 变量：`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、
 # 确认 Ollama 已启动，模型已拉取
 ollama list
 
-cd K:\Ai员工
-$env:PYTHONPATH = "K:\Ai员工\v2"
+cd D:\WangyiGer\AI员工
+$env:PYTHONPATH = "D:\WangyiGer\AI员工\v2"
 python -m bandi.local_agent --task "读取 README.md，用一句话说明这个项目是什么。只读，不要修改任何文件。"
 ```
 
@@ -188,8 +188,8 @@ python -m bandi.local_agent `
 不依赖飞书、不需要 App ID/Secret，只在本机启动一个页面：
 
 ```powershell
-cd K:\Ai员工
-$env:PYTHONPATH = "K:\Ai员工\v2"
+cd D:\WangyiGer\AI员工
+$env:PYTHONPATH = "D:\WangyiGer\AI员工\v2"
 python -m bandi.local_web --port 18888
 ```
 
@@ -232,11 +232,11 @@ python -m bandi.local_web --port 18888 --m1-mode http `
 小臭屋可以审查自己的仓库，也可以在隔离副本里改代码、跑测试、产出补丁：
 
 ```powershell
-cd K:\Ai员工
-$env:PYTHONPATH = "K:\Ai员工\v2"
+cd D:\WangyiGer\AI员工
+$env:PYTHONPATH = "D:\WangyiGer\AI员工\v2"
 
 # 确定性审查；--no-tests 只做静态检查
-python -m bandi.selfdev review --root K:\Ai员工 --json --out .\var\selfdev\review-latest
+python -m bandi.selfdev review --root D:\WangyiGer\AI员工 --json --out .\var\selfdev\review-latest
 
 # 在 git worktree 里自开发；主工作区必须 clean
 python -m bandi.selfdev develop `
