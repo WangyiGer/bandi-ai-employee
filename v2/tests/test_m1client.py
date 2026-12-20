@@ -97,7 +97,7 @@ def test_create_run_with_capabilities_and_edited_approval(server):
     handler.routes[("POST", "/runs")] = (201, {"run_id": "run-1", "status": "created"})
     handler.routes[("POST", "/approvals/run-1/resolve")] = (200, {"run_status": "running"})
     client = HttpM1Client(base)
-    caps = {"tools": ["fs.read"], "read_roots": ["E:\\Ai员工"], "egress": False}
+    caps = {"tools": ["fs.read"], "read_roots": ["/workspace/project"], "egress": False}
     client.create_run("key", "dsp-1", "coder-01", 1, 1000, capabilities=caps)
     assert handler.captured[-1][2]["capabilities"] == caps
     client.resolve_approval("run-1", "apv-1", "approved", "ou_owner", "idem-1",

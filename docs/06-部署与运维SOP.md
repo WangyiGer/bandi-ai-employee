@@ -2,7 +2,7 @@
 
 > 只记录操作步骤和变量名，不记录真实密钥。
 > 当前状态：代码级适配完成；已提供 Windows 计划任务/启动文件夹安装脚本，启动文件夹模式已验证，真实目标机计划任务安装待执行；真实飞书租户、DeepSeek key、目标服务器仍未提供。
-> 2026-12-15：项目从 `E:\Ai员工` 迁到 `K:\Ai员工`；2026-12-16 再迁到 `D:\WangyiGer\AI员工`（K: 盘已移除，代码从 GitHub `5cfdcd7` 恢复重建）。换盘后按第 6 节重建 venv 并通过 `tools\doctor.ps1` 体检。
+> 2026-12-15：项目从 `bandi-ai-employee` 迁到 `bandi-ai-employee`；2026-12-16 再迁到 `bandi-ai-employee`（K: 盘已移除，代码从 GitHub `5cfdcd7` 恢复重建）。换盘后按第 6 节重建 venv 并通过 `tools\doctor.ps1` 体检。
 
 ## 1. 前置条件
 
@@ -10,10 +10,10 @@
 |---|---|
 | 系统 | Windows 10/11 或 Windows Server |
 | Python | 3.11+（本机 3.14.6） |
-| JDK | 17+（本机 `D:\develop\JDK17`） |
+| JDK | 17+（本机 `%JAVA_HOME%`） |
 | 依赖 | `python -m pip install -r v2\requirements.txt`，pytest 另外装 |
 | 端口 | M1 默认 `127.0.0.1:18080`，只监听本机 |
-| 数据 | `D:\WangyiGer\AI员工\var`，不要放进代码目录或同步盘 |
+| 数据 | `bandi-ai-employee\var`，不要放进代码目录或同步盘 |
 
 ## 2. 配置
 
@@ -44,8 +44,8 @@ BANDI_SCHEDULER_AGENT=0
 校验（不连接飞书）：
 
 ```powershell
-cd D:\WangyiGer\AI员工
-$env:PYTHONPATH = "D:\WangyiGer\AI员工\v2"
+cd bandi-ai-employee
+$env:PYTHONPATH = "$PWD\v2"
 python -m bandi.ops validate
 python -m bandi.ops validate --feishu --model
 ```
@@ -76,8 +76,8 @@ Invoke-WebRequest -UseBasicParsing http://127.0.0.1:18888/api/ready
 3. 启动飞书网关 + 调度循环（会阻塞）：
 
 ```powershell
-cd D:\WangyiGer\AI员工
-$env:PYTHONPATH = "D:\WangyiGer\AI员工\v2"
+cd bandi-ai-employee
+$env:PYTHONPATH = "$PWD\v2"
 python -m bandi.feishu.service
 ```
 
@@ -137,9 +137,9 @@ python -m bandi.ops deadletter replay --id 1
 python -m bandi.ops recover
 
 # 备份（Destination 必须在 var 外；默认排除 local-web/releases/verify/autostart 等测试与发布产物）
-.\tools\backup.ps1 -Destination D:\backup\bandi
+.\tools\backup.ps1 -Destination .\backup\bandi
 # 需要额外排除时重复传 -Exclude，例如：
-.\tools\backup.ps1 -Destination D:\backup\bandi -Exclude 'selfdev*' -Exclude 'custom-cache'
+.\tools\backup.ps1 -Destination .\backup\bandi -Exclude 'selfdev*' -Exclude 'custom-cache'
 ```
 
 回滚：`git revert --no-edit <commit>`；数据回滚见 `docs/ROLLBACK.md`。
@@ -158,8 +158,8 @@ python -m bandi.ops recover
 1. **venv 必须重建**。`.venv` 被 `.gitignore` 排除，复制时通常不会带走；即使带走，`pyvenv.cfg` 与 `Scripts` 里的入口脚本也绑定旧路径。
 
    ```powershell
-   & 'D:\develop\Python\python.exe' -m venv D:\WangyiGer\AI员工\v2\.venv
-   & 'D:\WangyiGer\AI员工\v2\.venv\Scripts\python.exe' -m pip install -r D:\WangyiGer\AI员工\v2\requirements.txt pytest
+   & 'python' -m venv $PWD\v2\.venv
+   & '$PWD\v2\.venv\Scripts\python.exe' -m pip install -r $PWD\v2\requirements.txt pytest
    ```
 
 2. **凭据文件确认在位**（不进 Git，必须手工带过去）：`var\feishu-uat\.env`、`var\autostart\m1-token.txt`。两份里的 `BANDI_M1_TOKEN` 必须一致。

@@ -18,7 +18,7 @@
 
 ### 全仓审查
 
-- 命令：`python -m bandi.selfdev review --root E:\Ai员工 --json --out E:\Ai员工\var\selfdev\review-latest`
+- 命令：`python -m bandi.selfdev review --root bandi-ai-employee --json --out bandi-ai-employee\var\selfdev\review-latest`
 - 结果：0 error / 0 warn / 0 info；pytest 与 Maven 均通过。
 - 报告：`var/selfdev/review-latest/review.json`、`review.md`。
 
@@ -31,7 +31,7 @@
 
 ### 真实自开发
 
-- 仓库：`E:\Ai员工\var\selfdev-demo\repo`（commit `3bf0dd1`）。
+- 仓库：`bandi-ai-employee\var\selfdev-demo\repo`（commit `3bf0dd1`）。
 - 模型：本机 Ollama `qwen3:4b`；M1：真实 HTTP `127.0.0.1:18080`。
 - `task_id=sd-demo-real`，`run_id=run-7A4S3N631V1Z4J0J2Y64`，`status=succeeded`。
 - 需求：在 `v2/bandi/calc.py` 新增 `multiply(a, b)`，保持 `add` 不变。

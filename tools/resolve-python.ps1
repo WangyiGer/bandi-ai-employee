@@ -34,7 +34,7 @@ function Resolve-BandiPython {
     $candidates += (Join-Path $Root 'v2\.venv\Scripts\python.exe')
     $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
     if ($cmd) { $candidates += $cmd.Source }
-    $candidates += 'D:\develop\Python\python.exe'
+    $candidates += 'python'
     foreach ($candidate in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
         if (Test-BandiPython -Exe $candidate -RequireLark:$RequireLark) { return $candidate }
     }
