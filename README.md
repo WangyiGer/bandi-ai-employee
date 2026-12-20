@@ -125,7 +125,7 @@ $env:PYTHONPATH = "$PWD\v2"
 python -m bandi.local_web --port 18888
 ```
 
-浏览器打开 <http://127.0.0.1:18888>。默认使用 stub M1，适合只读/离线演示；连接真实 M1 时追加 `--m1-mode http`。推荐使用 ` .\tools\open-local-web.ps1` 启动，脚本会负责 M1 进程回收与空闲退出。
+浏览器打开 <http://127.0.0.1:18888>。默认使用 stub M1，适合只读/离线演示；连接真实 M1 时追加 `--m1-mode http`。推荐使用 `.\tools\open-local-web.ps1` 启动，脚本会负责 M1 进程回收与空闲退出。
 
 ### 只读控制台
 
